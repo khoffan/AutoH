@@ -40,8 +40,8 @@ def scan_apps(modes: dict | None = None) -> list[tuple[str, str, str]]:
 
 
 # Bump when scan_apps() finds different apps, so cached indexes are rebuilt once.
-# 2 = v2.1: Start Menu filter fix + Microsoft Store apps.
-SCAN_VERSION = 2
+# 2 = v2.1: Start Menu filter fix + Microsoft Store apps. 3 = v2.2: helper filter, merged names.
+SCAN_VERSION = 3
 
 
 def refresh(modes: dict | None = None) -> dict[str, str]:
