@@ -46,3 +46,6 @@ bench/
 
 # Speech models (download separately, see models/*/SOURCE.txt)
 models/
+
+# Voice regression samples (your own voice) -- scripts/voice_regression.py
+tests/voice_samples/

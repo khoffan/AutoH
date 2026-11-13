@@ -17,7 +17,7 @@ def scan_apps(modes: dict | None = None) -> list[tuple[str, str, str]]:
     from system.start_menus import get_apps_from_start_menu
 
     from system.normalize import is_installer
-    from system.store_apps import get_store_apps
+    from system.store_apps import get_store_apps, is_packaged_path
 
     found: dict[str, tuple[str, str, str]] = {}
     for app in normalize_apps(get_apps_from_registry(), get_apps_from_start_menu()):
@@ -34,7 +34,7 @@ def scan_apps(modes: dict | None = None) -> list[tuple[str, str, str]]:
     # Apps the user already picked for modes are trusted and win over scan results.
     for settings in (modes or {}).values():
         for name, path in settings.get("apps", {}).items():
-            if path and os.path.exists(path):
+            if path and (os.path.exists(path) or is_packaged_path(path)):
                 found[name] = (name, path, "mode")
     return list(found.values())
 

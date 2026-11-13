@@ -303,6 +303,8 @@ def _close_app(args: dict, ctx: ActionContext) -> str:
     if not pids:
         return f"{args['name']} ไม่ได้เปิดอยู่แล้ว"
     count = ctx.control().close_windows(pids)
+    if count == 0 and args["path"].lower().startswith("shell:appsfolder\\"):
+        count = ctx.control().close_frame_windows(args["name"])   # Calculator & co. (v2.2)
     if count == 0:
         return f"{args['name']} ไม่มีหน้าต่างให้ปิด (อาจทำงานอยู่ใน tray)"
     return f"closed {args['name']} ({count} window{'s' if count > 1 else ''})"

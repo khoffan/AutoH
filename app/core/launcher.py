@@ -16,6 +16,22 @@ def is_process_running(process_name):
 
 
 def safe_open_app(path, process_name):
+    from system.store_apps import is_packaged_path
+
+    if is_packaged_path(path):
+        # Store app in a mode (v2.2): no file to check; open once, like other mode apps.
+        from voice.system import default as system_control
+
+        if system_control().running_pids(path, process_name):
+            write_log(f"{process_name} already running")
+            return
+        try:
+            os.startfile(path)
+            write_log(f"{process_name} opened")
+        except OSError as exc:
+            write_log(f"{process_name} launch failed: {exc}")
+        return
+
     normalized_path = os.path.realpath(os.path.normpath(path)) if path else ""
     if not normalized_path:
         write_log(f"{process_name} path missing")

@@ -12,6 +12,17 @@ from ui.theme import APP_THEME, PADDING, WINDOW_SIZES, fit_and_center_window
 from ui.validators import build_mode_result, normalize_mode_name, validate_mode_form
 
 
+def _with_store_apps(apps: list[dict]) -> list[dict]:
+    """Add Microsoft Store apps (Notepad, Calculator, ...) that the other scanners miss (v2.2)."""
+    from system.normalize import is_installer
+    from system.store_apps import get_store_apps
+
+    known = {app.get("name", "").lower() for app in apps}
+    extra = [app for app in get_store_apps()
+             if app["name"].lower() not in known and not is_installer(app["name"], "")]
+    return sorted(apps + extra, key=lambda app: app.get("name", "").lower())
+
+
 def configure_customtkinter():
     ctk.set_appearance_mode(APP_THEME["appearance_mode"])
     ctk.set_default_color_theme("blue")
@@ -28,7 +39,7 @@ class ConfigWindow(ctk.CTkToplevel):
         self.on_voice_imported = on_voice_imported
         self.on_close_callback = on_close
         self.startup = startup
-        self.all_apps = normalize_apps(get_apps_from_registry(), get_apps_from_start_menu())
+        self.all_apps = _with_store_apps(normalize_apps(get_apps_from_registry(), get_apps_from_start_menu()))
         self.current_modes = load_config(default={"modes": {}}, exit_on_missing=False).get(
             "modes", {}
         )

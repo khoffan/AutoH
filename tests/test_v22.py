@@ -276,5 +276,99 @@ class BrightnessTest(unittest.TestCase):
         self.assertTrue(outcome.startswith("error"))
 
 
+# ---------------------------------------------------------------- group C
+NOTEPAD = r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+
+
+class StoreAppsInModesTest(unittest.TestCase):
+    def test_mode_manager_lists_store_apps(self):
+        from ui.config_window import _with_store_apps
+
+        store = [{"name": "Notepad", "path": NOTEPAD, "source": "store"},
+                 {"name": "Discord", "path": r"shell:AppsFolder\x!App", "source": "store"}]
+        with mock.patch("system.store_apps.get_store_apps", return_value=store):
+            apps = _with_store_apps([{"name": "Discord", "path": r"C:\D\discord.exe"}])
+        self.assertEqual([a["name"] for a in apps], ["Discord", "Notepad"])   # desktop Discord kept
+        self.assertEqual(apps[0]["path"], r"C:\D\discord.exe")
+
+    def test_mode_opens_store_app_once(self):
+        from core import launcher
+
+        system = mock.Mock()
+        system.running_pids.return_value = set()
+        with mock.patch("voice.system.default", return_value=system), \
+             mock.patch("os.startfile", create=True) as start, \
+             mock.patch.object(launcher, "write_log"):
+            launcher.safe_open_app(NOTEPAD, "Notepad")
+            start.assert_called_once_with(NOTEPAD)
+            system.running_pids.return_value = {42}
+            launcher.safe_open_app(NOTEPAD, "Notepad")
+            start.assert_called_once()                       # already running: not again
+
+    def test_voice_index_keeps_store_apps_of_modes(self):
+        from voice import app_index
+
+        modes = {"work": {"apps": {"Notepad": NOTEPAD}}}
+        with mock.patch("system.normalize.normalize_apps", return_value=[]), \
+             mock.patch("system.registry.get_apps_from_registry", return_value=[]), \
+             mock.patch("system.start_menus.get_apps_from_start_menu", return_value=[]), \
+             mock.patch("system.store_apps.get_store_apps", return_value=[]):
+            apps = app_index.scan_apps(modes)
+        self.assertEqual(apps, [("Notepad", NOTEPAD, "mode")])
+
+
+class AppListCleanupTest(unittest.TestCase):
+    def names(self, reg=(), menu=()):
+        from system import normalize
+
+        with mock.patch("builtins.print"), \
+             mock.patch("system.shortcuts.lnk_target", side_effect=lambda p: TARGETS.get(p, "")):
+            return sorted(a["name"] for a in normalize.normalize_apps(list(reg), list(menu)))
+
+    def test_helpers_from_registry_are_dropped(self):
+        reg = [{"name": n, "exe": "", "source": "registry"} for n in
+               ("NVIDIA Container", "SENetFilter version 1.0.0.1", "NVIDIA Watchdog Plugin", "Steam")]
+        self.assertEqual(self.names(reg=reg), ["Steam"])
+
+    def test_same_program_merges_to_short_name(self):
+        menu = [{"name": n, "path": rf"C:\M\{i}.lnk", "source": "start_menu"} for i, n in enumerate(
+            ("DBeaver", "DBeaver 25.3.1 (current user)", "Zoom Workplace", "Zoom Workplace (64-bit)",
+             "AutoH", "AutoH version 2.1.0", "Legion Space", "LegionSpace"))]
+        self.assertEqual(self.names(menu=menu), ["AutoH", "DBeaver", "LegionSpace", "Zoom Workplace"])
+
+    def test_shortcut_target_checked(self):
+        menu = [{"name": n, "path": p, "source": "start_menu"} for n, p in (
+            ("Docker Desktop", r"C:\M\docker.lnk"), ("Game Launcher", r"C:\M\game.lnk"),
+            ("Manual", r"C:\M\m.lnk"), ("Rockstar Games Launcher", r"C:\M\r.lnk"))]
+        self.assertEqual(self.names(menu=menu), ["Game Launcher", "Rockstar Games Launcher"])
+
+
+TARGETS = {
+    r"C:\M\docker.lnk": r"C:\D\Docker Desktop Installer.exe",
+    r"C:\M\game.lnk": r"C:\G\game.exe",
+    r"C:\M\m.lnk": r"C:\D\guide.chm",
+    r"C:\M\r.lnk": r"C:\R\LauncherPatcher.exe",      # a launcher, not an installer
+}
+
+
+class CloseOldStoreAppTest(unittest.TestCase):
+    def test_falls_back_to_frame_window(self):
+        class Frames(FakeSystem):
+            def close_windows(self, pids):
+                return 0
+
+            def close_frame_windows(self, title):
+                self.calls.append(("frame", title))
+                return 1
+
+        calc = r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ctx = ctx_with({"Calculator": calc})
+        ctx.system = Frames(running=("Calculator",))
+        resolved, _ = interpret_detail("ปิด calculator", ctx)
+        [(_item, outcome)] = execute(resolved, ctx, lambda q: True)
+        self.assertEqual(ctx.system.calls, [("frame", "Calculator")])
+        self.assertTrue(outcome.startswith("closed"))
+
+
 if __name__ == "__main__":
     unittest.main()

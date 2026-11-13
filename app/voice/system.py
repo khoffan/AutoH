@@ -49,20 +49,7 @@ def _package_matcher(family: str):
     return matches
 
 
-def lnk_target(path: str) -> str:
-    """Target of a .lnk shortcut ("" if it cannot be read). Other paths unchanged."""
-    if not path.lower().endswith(".lnk"):
-        return path
-    try:
-        import comtypes.client
-        from comtypes.persist import IPersistFile
-        from comtypes.shelllink import ShellLink
-
-        link = comtypes.client.CreateObject(ShellLink)
-        link.QueryInterface(IPersistFile).Load(path, 0)
-        return link.GetPath(0) or ""
-    except Exception:
-        return ""
+from system.shortcuts import lnk_target  # noqa: E402,F401  (moved in v2.2; re-exported)
 
 
 class SystemControl:
@@ -201,6 +188,44 @@ class SystemControl:
             if pid.value in pids and user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, 4) \
                     and user32.GetWindowTextLengthW(hwnd) > 0:      # 4 = GW_OWNER: skip popups
                 windows.append(hwnd)
+            return True
+
+        user32.EnumWindows(callback, 0)
+        for hwnd in windows:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)                    # WM_CLOSE
+        return len(windows)
+
+    def close_frame_windows(self, title: str) -> int:
+        """Older Store apps (Calculator) draw inside ApplicationFrameHost.exe, so their own
+        process has no window. Close frame windows titled like the app. Returns windows asked."""
+        import psutil
+
+        frames = set()
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                if (proc.info["name"] or "").lower() == "applicationframehost.exe":
+                    frames.add(proc.info["pid"])
+            except psutil.Error:
+                continue
+        if not frames:
+            return 0
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        wanted = title.strip().lower()
+        windows = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def callback(hwnd, _lparam):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in frames and user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buffer, length + 1)
+                if buffer.value.strip().lower() == wanted:
+                    windows.append(hwnd)
             return True
 
         user32.EnumWindows(callback, 0)

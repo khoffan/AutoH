@@ -48,6 +48,15 @@ SYSTEM_BACKGROUND_WORDS = {
     "framework",
     "x64",
     "x86",
+    # v2.2: registry entries of helpers that come with an app, not apps you open
+    "container",
+    "plugin",
+    "plug-in",
+    "component",
+    "extensibility",
+    "netfilter",
+    "watchdog",
+    "messagebus",
 }
 
 OFFICE_ALLOW_WORDS = {
@@ -204,12 +213,44 @@ def _is_browser_app(name, path):
     return any(word in searchable for word in BROWSER_ALLOW_WORDS)
 
 
+_TARGET_INSTALLER_WORDS = ("installer", "setup", "uninstall", "uninst")
+_DOC_EXTENSIONS = (".chm", ".pdf", ".txt", ".htm", ".html", ".url", ".rtf", ".md")
+
+
+def _bad_shortcut_target(name, path):
+    """Why a .lnk is not an app to open: "an installer" / "a document", or None.
+
+    The name alone can look fine ("Docker Desktop") while the link starts an installer.
+    """
+    if not (path or "").lower().endswith(".lnk"):
+        return None
+    from system.shortcuts import lnk_target
+
+    target = lnk_target(path)
+    if not target:
+        return None
+    # Narrower than STRICT_INSTALLER_WORDS: many launchers are patchers / updaters
+    # (Rockstar's LauncherPatcher.exe, Discord's Update.exe) and must stay.
+    if any(word in os.path.basename(target).lower() for word in _TARGET_INSTALLER_WORDS):
+        return "an installer"
+    if target.lower().endswith(_DOC_EXTENSIONS):
+        return "a document"
+    return None
+
+
+def _clean_name(*names):
+    """Shortest spelling of the same program: "DBeaver" over "DBeaver 25.3.1 (current user)"."""
+    return min(names, key=len)
+
+
 def _build_merge_key(name):
+    """Same program, different spellings: "DBeaver 25.3.1 (current user)" = "DBeaver",
+    "Zoom Workplace (64-bit)" = "Zoom Workplace", "AutoH version 2.1.0" = "AutoH",
+    "Legion Space" = "LegionSpace"."""
     key = name.lower()
-    key = re.sub(r"\b\d+(\.\d+)*\b", "", key)
-    key = re.sub(r"[()\[\]{}]", " ", key)
-    key = re.sub(r"\s+", " ", key).strip()
-    return key
+    key = re.sub(r"\(.*?\)|\[.*?\]", " ", key)
+    key = re.sub(r"\bversion\b|\bv?\d+(\.\d+)*\b", " ", key)
+    return re.sub(r"[^\w]", "", key)
 
 
 def _candidate_score(app):
@@ -253,6 +294,11 @@ def normalize_apps(reg_apps, menu_apps):
             print(f"--> [Filtered Out] Help/manual link detected: {name} ({raw_path})")
             continue
 
+        reason = _bad_shortcut_target(name, canonical_path)
+        if reason:
+            print(f"--> [Filtered Out] Shortcut points to {reason}: {name} ({raw_path})")
+            continue
+
         if _is_programming_tool(name, canonical_path):
             print(f"--> [Filtered Out] Programming tool detected: {name} ({raw_path})")
             continue
@@ -281,20 +327,24 @@ def normalize_apps(reg_apps, menu_apps):
             continue
 
         existing_app = app_dict[key]
+        name = _clean_name(existing_app["name"], candidate["name"])   # kept whichever entry wins
         if _candidate_score(candidate) > _candidate_score(existing_app):
             merged = candidate.copy()
             for field, value in existing_app.items():
                 if value and not merged.get(field):
                     merged[field] = value
+            merged["name"] = name
             app_dict[key] = merged
             continue
 
         if not _has_valid_path(existing_app) and _has_valid_path(candidate):
             existing_app.update(candidate)
+            existing_app["name"] = name
             continue
 
         for field, value in candidate.items():
             if value and not existing_app.get(field):
                 existing_app[field] = value
+        existing_app["name"] = name
 
     return sorted(app_dict.values(), key=lambda item: item.get("name", "").lower())
