@@ -199,6 +199,14 @@ def _resolve_fixed(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved
     return Resolved(Action(spec.name, {}), spec, 1.0, _FIXED_LABELS[spec.name])
 
 
+def _resolve_media(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved:
+    from voice.actions import MEDIA_LABELS
+
+    if args["key"] not in MEDIA_LABELS:
+        raise Rejected(f"ไม่รู้จักปุ่มเพลง \"{args['key']}\"")
+    return Resolved(Action("media", args), spec, 1.0, MEDIA_LABELS[args["key"]])
+
+
 def _resolve_mute(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved:
     return Resolved(Action("mute", args), spec, 1.0, "ปิดเสียง" if args["on"] else "เปิดเสียง")
 
@@ -207,6 +215,7 @@ _SYSTEM_RESOLVERS = {
     "close_app": _resolve_close_app,
     "set_volume": _resolve_volume,
     "mute": _resolve_mute,
+    "media": _resolve_media,
     **{name: _resolve_fixed for name in _FIXED_LABELS},
 }
 
@@ -239,9 +248,16 @@ def _resolve_target(term: str, ctx: ActionContext, kinds: tuple[str, ...]) -> Re
     if not ranked or ranked[0][2] < ASK_THRESHOLD:
         raise Rejected(f"ไม่พบ \"{term}\"", term=heard)
     best_kind, best_name, best_score = ranked[0]
+    match = best_score
 
-    # 3. Not an exact hit and another, different target is about as close: ask, don't guess.
-    if best_score < 1.0:
+    # 3. Not an exact hit: a clear favourite among the near matches wins without asking.
+    favourite = _favourite(ranked, ctx.usage) if best_score < 1.0 else None
+    if favourite is not None:
+        best_kind, best_name, match = favourite
+        best_score = max(match, AUTO_THRESHOLD)
+
+    # 4. Not an exact hit and another, different target is about as close: ask, don't guess.
+    elif best_score < 1.0:
         close = [name for _kind, name, s in ranked if s > best_score - AMBIGUOUS_MARGIN]
         distinct = list(dict.fromkeys(close, None))
         if len({_same_key(name) for name in distinct}) > 1:
@@ -256,4 +272,28 @@ def _resolve_target(term: str, ctx: ActionContext, kinds: tuple[str, ...]) -> Re
     else:
         action = Action("run_mode", {"name": best_name})
         label = f"เข้าโหมด {best_name}"
-    return Resolved(action, REGISTRY[action.name], best_score, label, heard=heard, match=best_score)
+    return Resolved(action, REGISTRY[action.name], best_score, label, heard=heard, match=match)
+
+
+USAGE_WINDOW = 0.1    # near matches: within this much of the best score
+USAGE_MIN = 3         # the favourite has been used by voice at least this often ...
+USAGE_RATIO = 3       # ... and this many times more than any other near match
+
+
+def _favourite(ranked, usage: dict[str, int]):
+    """(kind, name, score) of the clearly most-used near match, or None.
+
+    "โน๊ด" is about as close to OneNote as to Notepad; if Notepad was opened by
+    voice 12 times and OneNote never, Notepad is what the user means.
+    """
+    if not usage:
+        return None
+    best = ranked[0][2]
+    near = [item for item in ranked if item[2] > best - USAGE_WINDOW and item[2] >= ASK_THRESHOLD]
+    top = max(near, key=lambda item: usage.get(item[1], 0))
+    top_uses = usage.get(top[1], 0)
+    others = max((usage.get(name, 0) for _k, name, _s in near if _same_key(name) != _same_key(top[1])),
+                 default=0)
+    if top_uses >= USAGE_MIN and top_uses >= USAGE_RATIO * max(others, 1):
+        return top
+    return None

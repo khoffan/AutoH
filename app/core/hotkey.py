@@ -15,6 +15,7 @@ from core.logger import write_log
 from ui.selected_app import get_user_configuration
 from ui.status import StatusSnapshot, show_status_window
 from ui.theme import APP_THEME
+from core import autostart
 from ui.tray import TrayActions, TrayIcon
 from ui.voice_dialogs import Toast, ask_confirm, ask_countdown, ask_pick
 from voice.controller import VoiceAssistant, VoiceUI
@@ -72,6 +73,9 @@ class AutoHController(ctk.CTk):
             toggle_pause=lambda: self.request_task(self.toggle_paused),
             is_paused=lambda: self.runtime.system_paused,
             quit=lambda: self.request_task(self.stop_system),
+            toggle_autostart=(lambda: self.request_task(self.toggle_autostart))
+            if autostart.supported() else None,
+            is_autostart=autostart.is_enabled,
         ))
         self.after(100, self.process_tasks)
 
@@ -329,6 +333,16 @@ class AutoHController(ctk.CTk):
             else "System resumed. Mode hotkeys are active again."
         )
         self.show_status_ui(message)
+        self.tray.refresh()
+
+    def toggle_autostart(self):
+        enabled = not autostart.is_enabled()
+        if autostart.set_enabled(enabled):
+            write_log(f"Start with Windows {'on' if enabled else 'off'}")
+            self.show_voice_message(
+                "AutoH จะเปิดเองตอนเข้า Windows" if enabled else "AutoH จะไม่เปิดเองตอนเข้า Windows", 3500)
+        else:
+            write_log("Start with Windows: cannot change the Run key", "WARN")
         self.tray.refresh()
 
     def stop_system(self):

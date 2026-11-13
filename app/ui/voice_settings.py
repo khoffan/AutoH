@@ -277,18 +277,29 @@ class VoiceSettingsWindow(ctk.CTkToplevel):
             ctk.CTkLabel(self.history_list, text=result,
                          text_color=APP_THEME[_RESULT_COLORS.get(result, "text_muted")]).grid(
                 row=row, column=2, padx=4, pady=2)
-            if result in ("rejected", "cancelled"):
-                _button(self.history_list, "สร้าง alias", lambda h=heard: self.alias_from_history(h),
+            # Any command with a spoken name can be taught: failed ones, and ones that
+            # opened the wrong app ("โน๊ด" -> OneNote). v2.0 offered this only on failures.
+            if _spoken_name(heard):
+                text = "สร้าง alias" if result in ("rejected", "cancelled") else "แก้ / สอนคำ"
+                _button(self.history_list, text, lambda h=heard: self.alias_from_history(h),
                         width=90, height=26).grid(row=row, column=3, padx=(4, 8), pady=2)
 
     def alias_from_history(self, heard: str):
-        """Prefill the alias form with the name part of a failed command."""
-        actions = intents.parse(heard)
-        term = next((v for a in actions for k, v in a.args.items() if k in ("name", "site")), heard)
+        """Prefill the alias form with the name part of a command from history."""
+        term = _spoken_name(heard) or heard
         self.alias_entry.delete(0, "end")
         self.alias_entry.insert(0, term)
         self.tabs.set("คำที่จำไว้ (Alias)")
         self.alias_feedback.configure(text=f"เลือกเป้าหมายของ \"{term}\" แล้วกดเพิ่ม")
+
+
+def _spoken_name(heard: str) -> str | None:
+    """The app / site / mode name part of a command ("เปิดโน๊ด" -> "โน๊ด"), or None."""
+    for action in intents.parse(heard):
+        for key, value in action.args.items():
+            if key in ("name", "site") and isinstance(value, str):
+                return value
+    return None
 
 
 def show_voice_settings(master, host: VoiceSettingsHost, existing=None):

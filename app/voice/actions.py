@@ -40,6 +40,7 @@ class ActionContext:
     find_video: Callable[[str], str | None] | None = None   # query -> YouTube video id; default: web
     system: object | None = None               # voice.system.SystemControl or a fake; default: real
     disabled: set[str] = field(default_factory=set)   # action names the user turned off (v2.1)
+    usage: dict[str, int] = field(default_factory=dict)  # target name -> times used (v2.2)
 
     def control(self):
         if self.system is None:
@@ -286,6 +287,7 @@ register(ActionSpec(
 SYSTEM_ACTION_LABELS = {
     "close_app": "ปิดโปรแกรม",
     "set_volume": "ปรับระดับเสียง",
+    "media": "ควบคุมเพลง (หยุด / เล่นต่อ / ถัดไป)",
     "mute": "ปิด / เปิดเสียง",
     "lock_screen": "ล็อกเครื่อง",
     "sleep": "พักเครื่อง (sleep)",
@@ -319,6 +321,15 @@ def _set_volume(args: dict, ctx: ActionContext) -> str:
 def _mute(args: dict, ctx: ActionContext) -> str:
     ctx.control().set_mute(args["on"])
     return "muted" if args["on"] else "unmuted"
+
+
+MEDIA_LABELS = {"play_pause": "หยุด / เล่นเพลงต่อ", "next": "เพลงถัดไป", "previous": "เพลงก่อนหน้า",
+                "stop": "หยุดเพลง"}
+
+
+def _media(args: dict, ctx: ActionContext) -> str:
+    ctx.control().media(args["key"])
+    return f"media {args['key']}"
 
 
 def _lock_screen(args: dict, ctx: ActionContext) -> str:
@@ -355,6 +366,11 @@ register(ActionSpec(
 register(ActionSpec(
     "mute", "Mute (on=true) or unmute (on=false) the speakers.",
     {"on": {"type": "boolean", "description": "true = mute, false = unmute."}}, ("on",), Risk.SAFE, _mute,
+))
+register(ActionSpec(
+    "media", "Control the playing music or video: play_pause, next, previous, stop.",
+    {"key": {"type": "string", "enum": list(MEDIA_LABELS), "description": "Media key."}},
+    ("key",), Risk.SAFE, _media,
 ))
 register(ActionSpec("lock_screen", "Lock the computer (Windows+L).", {}, (), Risk.SAFE, _lock_screen))
 register(ActionSpec("sleep", "Put the computer to sleep (asks first).", {}, (), Risk.CONFIRM, _sleep))

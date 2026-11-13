@@ -89,7 +89,16 @@ def _volume_delta(sign: int):
     return build
 
 
+_SONG = r"(?:\s*(?:เพลง|วิดีโอ|วีดีโอ|คลิป|song|track|music|video))?"
+
 _SYSTEM_RULES: list[tuple[re.Pattern, Callable[[re.Match], Action | None]]] = [
+    # media keys (v2.2) -- before "ปิด X" (close app) and the play_music rules
+    (re.compile(rf"^(?:เพลงถัดไป|ถัดไป|ข้ามเพลง|ข้าม|เปลี่ยนเพลง|next){_SONG}$"),
+     lambda m: Action("media", {"key": "next"})),
+    (re.compile(rf"^(?:เพลงก่อนหน้า|ก่อนหน้า|ย้อนเพลง|เพลงที่แล้ว|previous|prev){_SONG}$"),
+     lambda m: Action("media", {"key": "previous"})),
+    (re.compile(rf"^(?:หยุด|พัก|หยุดเล่น|เล่นต่อ|เล่น|pause|resume|play|stop){_SONG}$|^ปิด(?:เพลง|วิดีโอ|วีดีโอ|คลิป)$"),
+     lambda m: Action("media", {"key": "play_pause"})),
     (re.compile(rf"^(?:ปิดเสียง|มิวท์|มิวต์|mute|เงียบ){_DEVICE}$"), lambda m: Action("mute", {"on": True})),
     (re.compile(rf"^(?:{_UP})\s*(?:อีก)?\s*(.*?)$"), _volume_delta(+1)),
     (re.compile(rf"^(?:{_DOWN})\s*(?:อีก|ลง)?\s*(.*?)$"), _volume_delta(-1)),

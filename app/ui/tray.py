@@ -24,6 +24,8 @@ class TrayActions:
     toggle_pause: Callable[[], None]
     is_paused: Callable[[], bool]
     quit: Callable[[], None]
+    toggle_autostart: Callable[[], None] | None = None   # None: not offered (dev run)
+    is_autostart: Callable[[], bool] = lambda: False
 
 
 def _icon_path() -> str:
@@ -70,6 +72,9 @@ class TrayIcon:
             pystray.MenuItem("Voice Settings", lambda: a.voice_settings()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Pause", lambda: a.toggle_pause(), checked=lambda _item: a.is_paused()),
+            pystray.MenuItem("Start with Windows", lambda: a.toggle_autostart(),
+                             checked=lambda _item: a.is_autostart(),
+                             visible=a.toggle_autostart is not None),
             pystray.MenuItem("Quit AutoH", lambda: a.quit()),
         )
         try:

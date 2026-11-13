@@ -40,6 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+Name: "startup"; Description: "Start AutoH when I sign in to Windows"; GroupDescription: "Startup:"
 
 [Files]
 ; Whole one-folder build: AutoH.exe, _internal\, models\, notices
@@ -49,6 +50,10 @@ Source: "..\dist\AutoH\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 ; v1 was a single AutoH.exe that wrote log.txt next to it; logs now go to the database.
 ; config.json is kept on purpose: the app imports it once into the database.
 Type: files; Name: "{app}\log.txt"
+
+[Registry]
+; Same value the tray menu "Start with Windows" toggles (app/core/autostart.py).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AutoH"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: startup; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

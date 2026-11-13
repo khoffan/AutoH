@@ -101,10 +101,11 @@ class VoiceAssistant:
             with database.connect() as conn:
                 aliases = database.read_aliases(conn)
                 disabled = database.read_disabled_actions(conn)
+                usage = database.read_usage(conn)
         except sqlite3.Error:
-            aliases, disabled = dict(database.DEFAULT_ALIASES), set()
+            aliases, disabled, usage = dict(database.DEFAULT_ALIASES), set(), {}
         self.ctx.apps, self.ctx.modes, self.ctx.aliases = apps, modes, aliases
-        self.ctx.disabled = disabled
+        self.ctx.disabled, self.ctx.usage = disabled, usage
         self.ctx.run_mode = self.ui.run_mode
 
     @property
@@ -197,6 +198,9 @@ class VoiceAssistant:
 
     def _record(self, text, resolved, results) -> None:
         source, actions, result = history_record(resolved, results)
+        for item, outcome in results or []:          # keep usage current without a reload
+            if outcome != "cancelled" and not outcome.startswith("error") and item.target:
+                self.ctx.usage[item.target] = self.ctx.usage.get(item.target, 0) + 1
         try:
             with database.connect() as conn:
                 database.add_history(conn, text, source, actions, result)

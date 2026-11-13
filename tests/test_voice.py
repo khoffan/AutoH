@@ -265,7 +265,7 @@ class ValidateGuardTest(unittest.TestCase):
                                  "play_music", "open_folder", "open_settings",
                              # v2.1 system actions (tests/test_voice_system.py)
                              "close_app", "set_volume", "mute", "lock_screen", "sleep",
-                             "shutdown", "restart"})
+                             "shutdown", "restart", "media"})
 
 
 class MoreActionsTest(unittest.TestCase):

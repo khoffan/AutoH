@@ -87,6 +87,18 @@ class SystemControl:
     def set_mute(self, on: bool) -> None:
         self._endpoint().SetMute(1 if on else 0, None)
 
+    # ---------------------------------------------------------------- media (v2.2)
+    MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1, "stop": 0xB2}
+
+    def media(self, key: str) -> None:
+        """Press a media key, like the keyboard's play/pause button. The active player reacts."""
+        import ctypes
+
+        vk = self.MEDIA_KEYS[key]
+        user32 = ctypes.windll.user32
+        user32.keybd_event(vk, 0, 1, 0)          # KEYEVENTF_EXTENDEDKEY
+        user32.keybd_event(vk, 0, 1 | 2, 0)      # + KEYEVENTF_KEYUP
+
     # ---------------------------------------------------------------- session / power
     def lock(self) -> None:
         import ctypes

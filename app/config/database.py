@@ -271,6 +271,32 @@ def read_history(conn: sqlite3.Connection, limit: int = 200) -> list[tuple]:
     ).fetchall()
 
 
+_TARGET_ARG = {"open_app": "name", "open_url": "site", "run_mode": "name", "close_app": "name"}
+
+
+def read_usage(conn: sqlite3.Connection, limit: int = 1000) -> dict[str, int]:
+    """How often each app / site / mode was used by voice (recent `limit` commands that ran).
+
+    Keyed by target name, e.g. {"Notepad": 12, "youtube": 3}. Used to break near-ties
+    between similar names (v2.2).
+    """
+    usage: dict[str, int] = {}
+    rows = conn.execute(
+        "SELECT actions FROM command_history WHERE result = 'done' ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    for (actions,) in rows:
+        try:
+            items = json.loads(actions)
+        except ValueError:
+            continue
+        for item in items if isinstance(items, list) else []:
+            arg = _TARGET_ARG.get(item.get("name")) if isinstance(item, dict) else None
+            target = (item.get("args") or {}).get(arg) if arg else None
+            if isinstance(target, str) and target:
+                usage[target] = usage.get(target, 0) + 1
+    return usage
+
+
 # ---------------------------------------------------------------- migration
 
 def _migrate_legacy_json(conn: sqlite3.Connection) -> None:
