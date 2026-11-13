@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import customtkinter as ctk
 from ui.theme import APP_THEME
+from voice.answers import is_cancel, pick_index, yes_no
 
 CONFIRM_TIMEOUT_S = 8
 PICK_TIMEOUT_S = 15
@@ -46,8 +47,13 @@ class Toast(ctk.CTkToplevel):
 
 
 class _Dialog(ctk.CTkToplevel):
-    def __init__(self, master, title: str, timeout_s: int, height: int):
+    """`voice`: the VoiceAssistant. While the window is open, holding the voice key
+    records an answer that goes to `on_voice(text)` (set by each ask_* function)."""
+
+    def __init__(self, master, title: str, timeout_s: int, height: int, voice=None):
         super().__init__(master, fg_color=APP_THEME["surface"])
+        self._voice = voice
+        self.on_voice = None
         self.title(title)
         self.attributes("-topmost", True)
         self.resizable(False, False)
@@ -58,8 +64,12 @@ class _Dialog(ctk.CTkToplevel):
         _place_bottom_right(self, 400, height)
         self._timer = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=12),
                                    text_color=APP_THEME["text_muted"])
+        self._hint = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=12),
+                                  text_color=APP_THEME["text_muted"])
 
     def _tick(self):
+        if not self.winfo_exists():        # answered or closed: the pending timer just stops
+            return
         if self._remaining <= 0:
             self.cancel()
             return
@@ -67,14 +77,26 @@ class _Dialog(ctk.CTkToplevel):
         self._remaining -= 1
         self.after(1000, self._tick)
 
-    def run(self):
+    def run(self, voice_hint: str = ""):
         self._timer.pack(side="bottom", pady=(0, 10))
+        listening = self._voice is not None and self.on_voice is not None
+        if listening:
+            self._hint.configure(text=f"🎙 หรือกดปุ่มเสียงค้างแล้วพูด {voice_hint}")
+            self._hint.pack(side="bottom", pady=(0, 2))
+            self._voice.answer = self.on_voice
         self._tick()
         self.lift()
         self.focus_force()
         self.grab_set()
-        self.wait_window()
+        try:
+            self.wait_window()
+        finally:
+            if listening and self._voice.answer is self.on_voice:
+                self._voice.answer = None
         return self.result
+
+    def not_understood(self, text: str):
+        self._hint.configure(text=f"ไม่เข้าใจ \"{text}\" — ลองพูดอีกครั้ง", text_color=APP_THEME["danger"])
 
     def choose(self, value):
         self.result = value
@@ -85,8 +107,18 @@ class _Dialog(ctk.CTkToplevel):
         self.destroy()
 
 
-def ask_confirm(master, question: str, timeout_s: int = CONFIRM_TIMEOUT_S) -> bool:
-    dialog = _Dialog(master, "AutoH", timeout_s, height=150)
+def ask_confirm(master, question: str, timeout_s: int = CONFIRM_TIMEOUT_S, voice=None) -> bool:
+    dialog = _Dialog(master, "AutoH", timeout_s, height=175 if voice else 150, voice=voice)
+
+    def on_voice(text):
+        answer = yes_no(text)
+        if answer is None:
+            dialog.not_understood(text)
+        elif answer:
+            dialog.choose(True)
+        else:
+            dialog.cancel()
+    dialog.on_voice = on_voice
     ctk.CTkLabel(dialog, text=question, wraplength=360, font=ctk.CTkFont(size=15, weight="bold"),
                  text_color=APP_THEME["text"]).pack(padx=16, pady=(16, 10))
     row = ctk.CTkFrame(dialog, fg_color="transparent")
@@ -98,7 +130,7 @@ def ask_confirm(master, question: str, timeout_s: int = CONFIRM_TIMEOUT_S) -> bo
                   text_color=APP_THEME["text"], hover_color=APP_THEME["panel_border"]
                   ).pack(side="left", expand=True, fill="x", padx=(6, 0))
     dialog.bind("<Return>", lambda _e: dialog.choose(True))
-    return dialog.run() is True
+    return dialog.run("\"ใช่\" / \"ไม่\"") is True
 
 
 class _Countdown(_Dialog):
@@ -108,11 +140,14 @@ class _Countdown(_Dialog):
     closing the window stops it. If AutoH exits meanwhile, nothing runs.
     """
 
-    def __init__(self, master, label: str, seconds: int):
-        super().__init__(master, "AutoH", seconds, height=160)
+    def __init__(self, master, label: str, seconds: int, voice=None):
+        super().__init__(master, "AutoH", seconds, height=185 if voice else 160, voice=voice)
         self._label = label
+        self.on_voice = lambda text: self.cancel() if is_cancel(text) else self.not_understood(text)
 
     def _tick(self):
+        if not self.winfo_exists():        # answered or closed: the pending timer just stops
+            return
         if self._remaining <= 0:
             self.choose(True)
             return
@@ -121,9 +156,9 @@ class _Countdown(_Dialog):
         self.after(1000, self._tick)
 
 
-def ask_countdown(master, label: str, seconds: int) -> bool:
+def ask_countdown(master, label: str, seconds: int, voice=None) -> bool:
     """True = time ran out, go ahead. False = cancelled."""
-    dialog = _Countdown(master, label, seconds)
+    dialog = _Countdown(master, label, seconds, voice=voice)
     ctk.CTkLabel(dialog, text=f"⏳ กำลังจะ{label}", wraplength=360,
                  font=ctk.CTkFont(size=15, weight="bold"), text_color=APP_THEME["text"]
                  ).pack(padx=16, pady=(16, 10))
@@ -131,13 +166,25 @@ def ask_countdown(master, label: str, seconds: int) -> bool:
                   fg_color=APP_THEME["danger"], hover_color=APP_THEME["danger_hover"],
                   text_color=APP_THEME["danger_text"]).pack(fill="x", padx=16)
     dialog._timer.configure(font=ctk.CTkFont(size=14, weight="bold"), text_color=APP_THEME["danger"])
-    return dialog.run() is True
+    return dialog.run("\"ยกเลิก\"") is True
 
 
 def ask_pick(master, heard: str, options: list[tuple[str, str, float]],
-             timeout_s: int = PICK_TIMEOUT_S) -> tuple[str, str] | None:
+             timeout_s: int = PICK_TIMEOUT_S, voice=None) -> tuple[str, str] | None:
     """options: [(kind, name, score)]. Returns (kind, name) or None."""
-    dialog = _Dialog(master, "AutoH", timeout_s, height=110 + 44 * len(options))
+    dialog = _Dialog(master, "AutoH", timeout_s, height=(135 if voice else 110) + 44 * len(options),
+                     voice=voice)
+
+    def on_voice(text):
+        if is_cancel(text):
+            dialog.cancel()
+            return
+        index = pick_index(text, [name for _kind, name, _s in options])
+        if index is None:
+            dialog.not_understood(text)
+        else:
+            dialog.choose(options[index][:2])
+    dialog.on_voice = on_voice
     ctk.CTkLabel(dialog, text=f"\"{heard}\" หมายถึงอันไหน?", wraplength=360,
                  font=ctk.CTkFont(size=15, weight="bold"), text_color=APP_THEME["text"]
                  ).pack(padx=16, pady=(16, 8))
@@ -151,4 +198,4 @@ def ask_pick(master, heard: str, options: list[tuple[str, str, float]],
                       fg_color=APP_THEME["surface_alt"], text_color=APP_THEME["text"],
                       hover_color=APP_THEME["selection"]).pack(fill="x", padx=16, pady=3)
         dialog.bind(str(n), lambda _e, k=kind, v=name: dialog.choose((k, v)))
-    return dialog.run()
+    return dialog.run("เลขข้อ เช่น \"สอง\" หรือ \"ยกเลิก\"")

@@ -55,10 +55,10 @@ class AutoHController(ctk.CTk):
         self.voice = VoiceAssistant(VoiceUI(
             ui_call=self.request_task,
             show=self.show_voice_message,
-            confirm=lambda question: ask_confirm(self, question),
-            pick=lambda heard, options: ask_pick(self, heard, options) if options else None,
+            confirm=lambda question: ask_confirm(self, question, voice=self.voice),
+            pick=lambda heard, options: ask_pick(self, heard, options, voice=self.voice) if options else None,
             run_mode=self.voice_run_mode,
-            countdown=lambda label, seconds: ask_countdown(self, label, seconds),
+            countdown=lambda label, seconds: ask_countdown(self, label, seconds, voice=self.voice),
         ))
         self.voice_hotkey = ""          # set by register_voice_hotkey()
 
@@ -120,6 +120,9 @@ class AutoHController(ctk.CTk):
     def process_tasks(self):
         if self.runtime.shutdown_requested:
             return
+        # Schedule the next round first: a task may block in a dialog (wait_window runs a
+        # nested event loop), and hotkeys / voice answers must still be handled meanwhile.
+        self.after(100, self.process_tasks)
 
         while True:
             try:
@@ -131,8 +134,6 @@ class AutoHController(ctk.CTk):
                 func(*args)
             except Exception as exc:
                 write_log(f"Task error: {exc}")
-
-        self.after(100, self.process_tasks)
 
     def reload_modes(self):
         config = load_config(default={"modes": {}}, exit_on_missing=False)

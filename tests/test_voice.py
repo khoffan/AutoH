@@ -264,7 +264,7 @@ class ValidateGuardTest(unittest.TestCase):
         self.assertEqual(names, {"open_app", "open_url", "web_search", "run_mode",
                                  "play_music", "open_folder", "open_settings",
                              # v2.1 system actions (tests/test_voice_system.py)
-                             "close_app", "set_volume", "mute", "lock_screen", "sleep",
+                             "close_app", "set_volume", "mute", "lock_screen", "sleep", "set_brightness",
                              "shutdown", "restart", "media"})
 
 

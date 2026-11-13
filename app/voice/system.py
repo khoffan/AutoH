@@ -87,6 +87,29 @@ class SystemControl:
     def set_mute(self, on: bool) -> None:
         self._endpoint().SetMute(1 if on else 0, None)
 
+    # ---------------------------------------------------------------- brightness (v2.2)
+    # Laptop / built-in screens only (WMI). External monitors usually do not support it.
+    _WMI = "Get-CimInstance -Namespace root/WMI -ClassName "
+
+    def _powershell(self, script: str) -> str:
+        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                                capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW)
+        if result.returncode != 0:
+            raise OSError("จอนี้ปรับความสว่างจากโปรแกรมไม่ได้ (ใช้ได้กับจอโน้ตบุ๊ก)")
+        return result.stdout.strip()
+
+    def get_brightness(self) -> int:
+        out = self._powershell(f"({self._WMI}WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness")
+        if not out.isdigit():
+            raise OSError("จอนี้ปรับความสว่างจากโปรแกรมไม่ได้ (ใช้ได้กับจอโน้ตบุ๊ก)")
+        return int(out)
+
+    def set_brightness(self, level: int) -> None:
+        level = max(0, min(100, int(level)))
+        self._powershell(f"Invoke-CimMethod -InputObject ({self._WMI}WmiMonitorBrightnessMethods "
+                         f"| Select-Object -First 1) -MethodName WmiSetBrightness "
+                         f"-Arguments @{{Timeout=1; Brightness={level}}} | Out-Null")
+
     # ---------------------------------------------------------------- media (v2.2)
     MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1, "stop": 0xB2}
 

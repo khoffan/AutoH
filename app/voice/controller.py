@@ -43,6 +43,7 @@ class VoiceAssistant:
         self.recorder = recorder or PushToTalkRecorder()
         self.ctx = ActionContext(apps={}, modes={}, aliases={})
         self.busy = False
+        self.answer: Callable[[str], None] | None = None   # set while a question window is open
 
     # ------------------------------------------------------------ setup
 
@@ -119,8 +120,12 @@ class VoiceAssistant:
     # ------------------------------------------------------------ push-to-talk
 
     def begin(self) -> bool:
-        """Key down. Returns False if voice cannot start now."""
-        if self.busy or self.recorder.is_recording:
+        """Key down. Returns False if voice cannot start now.
+
+        While a confirm / pick / countdown window is open (`answer` is set), the key
+        records an answer to it ("ใช่", "สอง", "ยกเลิก") instead of a new command.
+        """
+        if self.recorder.is_recording or (self.busy and self.answer is None):
             return False
         if self.transcriber.error:
             self.ui.show(f"สั่งด้วยเสียงไม่ได้: {self.transcriber.error}", 5000)
@@ -142,21 +147,32 @@ class VoiceAssistant:
         if len(audio) < MIN_AUDIO_SECONDS * 16000:
             self.ui.show("สั้นเกินไป กดค้างแล้วพูด", 2500)
             return
+        answering = self.answer is not None
         self.busy = True
         self.ui.show("กำลังแปลงเสียง...", None)
-        threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
+        threading.Thread(target=self._transcribe, args=(audio, answering), daemon=True).start()
 
-    def _transcribe(self, audio) -> None:
+    def _transcribe(self, audio, answering: bool = False) -> None:
         try:
             text = self.transcriber.transcribe(audio)
-        except TranscriberUnavailable as exc:
-            self.ui.ui_call(self._finish, f"สั่งด้วยเสียงไม่ได้: {exc}")
-            return
         except Exception as exc:
-            write_log(f"Voice transcribe error: {exc}", "ERROR")
-            self.ui.ui_call(self._finish, "แปลงเสียงไม่สำเร็จ")
+            if isinstance(exc, TranscriberUnavailable):
+                message = f"สั่งด้วยเสียงไม่ได้: {exc}"
+            else:
+                write_log(f"Voice transcribe error: {exc}", "ERROR")
+                message = "แปลงเสียงไม่สำเร็จ"
+            if answering:   # the command that asked is still running: report only, stay busy
+                self.ui.ui_call(self.ui.show, message, 4000)
+            else:
+                self.ui.ui_call(self._finish, message)
             return
-        self.ui.ui_call(self.handle_text, text)
+        self.ui.ui_call(self._deliver_answer if answering else self.handle_text, text)
+
+    def _deliver_answer(self, text: str) -> None:
+        """UI thread: hand a spoken answer to the open window (still busy with its command)."""
+        self.ui.show(f"ได้ยิน: \"{text}\"", 2500)
+        if self.answer is not None:
+            self.answer(text)
 
     def _finish(self, message: str) -> None:
         self.busy = False

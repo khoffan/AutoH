@@ -75,18 +75,23 @@ _UP = r"เพิ่มเสียง|เร่งเสียง|เสีย�
 _DOWN = r"ลดเสียง|เบาเสียง|เสียงเบาลง|เบาลง|volume down|turn down(?: the)? volume|quieter"
 
 
-def _volume_level(match: re.Match) -> Action | None:
+def _volume_level(match: re.Match, action: str = "set_volume") -> Action | None:
     level = parse_number(match.group(1))
-    return Action("set_volume", {"level": level}) if level is not None and level <= 100 else None
+    return Action(action, {"level": level}) if level is not None and level <= 100 else None
 
 
-def _volume_delta(sign: int):
+def _volume_delta(sign: int, action: str = "set_volume"):
     def build(match: re.Match) -> Action | None:
         amount = parse_number(match.group(1)) if match.group(1) else 10
         if amount is None or not 0 < amount <= 100:
             return None
-        return Action("set_volume", {"delta": sign * amount})
+        return Action(action, {"delta": sign * amount})
     return build
+
+
+_BRIGHT = r"(?:ความสว่าง(?:หน้าจอ|จอ)?|(?:หน้า)?จอสว่าง|brightness)"
+_BRIGHT_UP = r"เพิ่มความสว่าง(?:หน้าจอ|จอ)?|จอสว่างขึ้น|สว่างขึ้น|brightness up|brighter"
+_BRIGHT_DOWN = r"ลดความสว่าง(?:หน้าจอ|จอ)?|จอมืดลง|มืดลง|หรี่จอ|brightness down|dimmer"
 
 
 _SONG = r"(?:\s*(?:เพลง|วิดีโอ|วีดีโอ|คลิป|song|track|music|video))?"
@@ -105,6 +110,11 @@ _SYSTEM_RULES: list[tuple[re.Pattern, Callable[[re.Match], Action | None]]] = [
     (re.compile(r"^(?:ตั้ง|ปรับ|เปิด|set)?\s*(?:ระดับ)?\s*(?:เสียง|volume)\s*(?:เป็น|ที่|ไว้ที่|to)?\s*(.+)$"),
      _volume_level),
     (re.compile(rf"^(?:เปิดเสียง|อันมิวท์|unmute|ยกเลิกปิดเสียง){_DEVICE}$"), lambda m: Action("mute", {"on": False})),
+    # screen brightness (v2.2)
+    (re.compile(rf"^(?:{_BRIGHT_UP})\s*(?:อีก)?\s*(.*?)$"), _volume_delta(+1, "set_brightness")),
+    (re.compile(rf"^(?:{_BRIGHT_DOWN})\s*(?:อีก|ลง)?\s*(.*?)$"), _volume_delta(-1, "set_brightness")),
+    (re.compile(rf"^(?:ตั้ง|ปรับ|set)?\s*{_BRIGHT}\s*(?:เป็น|ที่|ไว้ที่|to)?\s*(.+)$"),
+     lambda m: _volume_level(m, "set_brightness")),
     (re.compile(rf"^(?:ล็อก|ล็อค|ล๊อก|ล๊อค|lock){_DEVICE}$"), lambda m: Action("lock_screen")),
     (re.compile(rf"^(?:sleep|สลีป|พักเครื่อง|พักคอม){_DEVICE}(?:\s*(?:mode|โหมด))?$"), lambda m: Action("sleep")),
     (re.compile(rf"^(?:ปิดเครื่อง|ปิดคอมพิวเตอร์|ปิดคอม|ปิดระบบ|shut ?down|ชัตดาวน์|ชัทดาวน์){_DEVICE}$"),
@@ -139,10 +149,51 @@ FUZZY_VERB_MIN = 0.8
 _COMBINING = re.compile(r"[ัิ-ฺ็-๎]")
 
 
-def parse(text: str) -> list[Action]:
+MAX_PARTS = 5
+# "เปิดไลน์กับ chrome", "เสียง 30 แล้วล็อกเครื่อง", "open line and chrome" (v2.2)
+_SPLIT = re.compile(r"\s+(?:and then|then|and)\s+|\s*(?:แล้วก็|แล้ว|และ|กับ)\s*")
+_FREE_TEXT = {"web_search", "play_music"}       # their text may itself contain "กับ" / "และ"
+# A part without a verb borrows the previous one: "เปิดไลน์กับ chrome" -> "เปิด chrome".
+_INHERIT_VERB = {"open_app": "เปิด", "open_url": "เปิด", "open_folder": "เปิดโฟลเดอร์",
+                 "close_app": "ปิด", "run_mode": "เข้าโหมด"}
+
+
+def parse(text: str, split: bool = True) -> list[Action]:
+    """Text -> actions. Several commands joined by กับ / และ / แล้ว / and give several actions.
+
+    split=False parses the whole text as one command (pipeline falls back to it when a
+    split leaves parts unresolved, e.g. an app called "Command and Conquer").
+    """
     cleaned = normalize(text)
     if not cleaned:
         return []
+    if split:
+        several = _parse_several(cleaned)
+        if several:
+            return several
+    return _parse_one(cleaned)
+
+
+def _parse_several(cleaned: str) -> list[Action] | None:
+    parts = [normalize(part) for part in _SPLIT.split(cleaned)]
+    if len(parts) < 2 or len(parts) > MAX_PARTS or not all(parts):
+        return None
+    actions: list[Action] = []
+    for part in parts:
+        found = _parse_one(part)
+        prev = actions[-1] if actions else None
+        if not found and prev is not None and prev.name in _INHERIT_VERB:
+            found = _parse_one(f"{_INHERIT_VERB[prev.name]} {part}")
+        if not found:
+            return None
+        # After a search / song, "กับ" is likely part of its text: accept only clear commands.
+        if prev is not None and prev.name in _FREE_TEXT and found[0].confidence < 1.0:
+            return None
+        actions.extend(found)
+    return actions
+
+
+def _parse_one(cleaned: str) -> list[Action]:
     system = _parse_system(cleaned)
     if system:
         return system

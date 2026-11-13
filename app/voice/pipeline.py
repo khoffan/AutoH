@@ -31,6 +31,20 @@ def interpret_detail(text: str, ctx: ActionContext) -> tuple[list[Resolved], lis
     if not actions:
         return [], [Rejected(f"ไม่เข้าใจคำสั่ง \"{text}\"")]
 
+    resolved, rejected = _resolve_all(actions, ctx)
+    if len(actions) > 1:
+        # "เปิด Command and Conquer" was split in two; the whole name may be a better, sure hit.
+        whole = intents.parse(text, split=False)
+        whole_resolved, whole_rejected = _resolve_all(whole, ctx) if whole else ([], [True])
+        sure = whole_resolved and not whole_rejected \
+            and all(item.score >= AUTO_THRESHOLD for item in whole_resolved)
+        weakest = min((item.score for item in resolved), default=0.0)
+        if sure and (rejected or weakest < min(item.score for item in whole_resolved)):
+            return whole_resolved, []
+    return resolved, rejected
+
+
+def _resolve_all(actions, ctx: ActionContext) -> tuple[list[Resolved], list[Rejected]]:
     resolved, rejected = [], []
     for action in actions[:MAX_ACTIONS]:
         try:

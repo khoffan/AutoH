@@ -288,6 +288,7 @@ SYSTEM_ACTION_LABELS = {
     "close_app": "ปิดโปรแกรม",
     "set_volume": "ปรับระดับเสียง",
     "media": "ควบคุมเพลง (หยุด / เล่นต่อ / ถัดไป)",
+    "set_brightness": "ปรับความสว่างจอ",
     "mute": "ปิด / เปิดเสียง",
     "lock_screen": "ล็อกเครื่อง",
     "sleep": "พักเครื่อง (sleep)",
@@ -316,6 +317,14 @@ def _set_volume(args: dict, ctx: ActionContext) -> str:
     level = max(0, min(100, level))
     system.set_volume(level)
     return f"volume {level}%"
+
+
+def _set_brightness(args: dict, ctx: ActionContext) -> str:
+    system = ctx.control()
+    level = args["level"] if "level" in args else system.get_brightness() + args["delta"]
+    level = max(0, min(100, level))
+    system.set_brightness(level)
+    return f"brightness {level}%"
 
 
 def _mute(args: dict, ctx: ActionContext) -> str:
@@ -362,6 +371,13 @@ register(ActionSpec(
     {"level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Volume percent."},
      "delta": {"type": "integer", "minimum": -100, "maximum": 100, "description": "Change in percent."}},
     (), Risk.SAFE, _set_volume,
+))
+register(ActionSpec(
+    "set_brightness", "Set the built-in screen brightness to a level (0-100) or change it by a "
+    "delta (-100..100). Give exactly one of level or delta.",
+    {"level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Brightness percent."},
+     "delta": {"type": "integer", "minimum": -100, "maximum": 100, "description": "Change in percent."}},
+    (), Risk.SAFE, _set_brightness,
 ))
 register(ActionSpec(
     "mute", "Mute (on=true) or unmute (on=false) the speakers.",

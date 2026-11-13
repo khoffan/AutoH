@@ -175,16 +175,18 @@ def _resolve_close_app(args: dict, spec: ActionSpec, ctx: ActionContext) -> Reso
                     f"ปิดโปรแกรม {name}", heard=found.heard, match=found.match)
 
 
-def _resolve_volume(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved:
+def _resolve_level(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved:
+    """set_volume / set_brightness: exactly one of level or delta."""
+    what = "เสียง" if spec.name == "set_volume" else "ความสว่าง"
     if ("level" in args) == ("delta" in args):
-        raise Rejected("ระบุระดับเสียง หรือจำนวนที่จะเพิ่ม/ลด อย่างใดอย่างหนึ่ง")
+        raise Rejected(f"ระบุระดับ{what} หรือจำนวนที่จะเพิ่ม/ลด อย่างใดอย่างหนึ่ง")
     if "level" in args:
-        label = f"ตั้งเสียงเป็น {args['level']}%"
+        label = f"ตั้ง{what}เป็น {args['level']}%"
     elif args["delta"] == 0:
-        raise Rejected("ไม่ได้บอกว่าจะเพิ่มหรือลดเสียงเท่าไร")
+        raise Rejected(f"ไม่ได้บอกว่าจะเพิ่มหรือลด{what}เท่าไร")
     else:
-        label = f"{'เพิ่ม' if args['delta'] > 0 else 'ลด'}เสียง {abs(args['delta'])}%"
-    return Resolved(Action("set_volume", args), spec, 1.0, label)
+        label = f"{'เพิ่ม' if args['delta'] > 0 else 'ลด'}{what} {abs(args['delta'])}%"
+    return Resolved(Action(spec.name, args), spec, 1.0, label)
 
 
 _FIXED_LABELS = {
@@ -213,7 +215,8 @@ def _resolve_mute(args: dict, spec: ActionSpec, ctx: ActionContext) -> Resolved:
 
 _SYSTEM_RESOLVERS = {
     "close_app": _resolve_close_app,
-    "set_volume": _resolve_volume,
+    "set_volume": _resolve_level,
+    "set_brightness": _resolve_level,
     "mute": _resolve_mute,
     "media": _resolve_media,
     **{name: _resolve_fixed for name in _FIXED_LABELS},
