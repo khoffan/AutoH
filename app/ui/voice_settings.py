@@ -1,4 +1,5 @@
-"""Voice Settings window: general (on/off, hotkey, rescan, system commands), aliases, history."""
+"""Voice Settings window: general (on/off, hotkey, rescan, system commands, spoken replies),
+aliases, history."""
 from __future__ import annotations
 
 import json
@@ -12,8 +13,11 @@ from ui.theme import APP_THEME, PADDING, fit_and_center_window
 from voice import intents
 from voice.actions import SYSTEM_ACTION_LABELS
 from voice.controller import VoiceAssistant, validate_voice_hotkey
+from voice.speaker import MAX_SPEED, MIN_SPEED, read_settings as read_reply_settings
 
 HISTORY_LIMIT = 100
+TRY_SENTENCE = "สวัสดีค่ะ เปิด Notepad แล้วค่ะ เสียง 30% แล้วค่ะ"
+SPEED_STEP = 0.05
 _KIND_LABELS = {"app": "โปรแกรม", "site": "เว็บ", "mode": "โหมด"}
 _RESULT_COLORS = {"done": "success", "cancelled": "warning", "rejected": "danger", "error": "danger"}
 
@@ -27,6 +31,10 @@ class VoiceSettingsHost:
     on_settings_saved: Callable[[], None]       # re-register the voice hotkey
     on_aliases_changed: Callable[[], None]      # reload the voice context
     rescan_apps: Callable[[], int]              # rescan installed apps, return count
+    # spoken replies (v2.2.1)
+    reply_status: Callable[[], str] = lambda: ""
+    on_reply_changed: Callable[[], None] = lambda: None     # re-read settings, load the model
+    try_speak: Callable[[str, float], str | None] = lambda text, speed: "เสียงพูดใช้ไม่ได้"
 
 
 def _button(parent, text, command, kind="secondary", **kw):
@@ -90,7 +98,68 @@ class VoiceSettingsWindow(ctk.CTkToplevel):
         _button(tab, "สแกนโปรแกรมใหม่", self.rescan, width=160).grid(
             row=4, column=2, padx=(0, PADDING["panel"]))
         self._build_action_switches(tab, row=5)
+        self._build_reply(tab, row=8)
         self._refresh_status()
+
+    def _build_reply(self, tab, row):
+        """Spoken replies (v2.2.1). Saved on every change, like the system command switches."""
+        ctk.CTkFrame(tab, height=1, fg_color=APP_THEME["panel_border"]).grid(
+            row=row, column=0, columnspan=3, sticky="ew", padx=PADDING["panel"], pady=12)
+        on, speed = read_reply_settings()
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.grid(row=row + 1, column=0, columnspan=3, sticky="ew", padx=PADDING["panel"])
+        box.grid_columnconfigure(2, weight=1)
+
+        self.reply_var = ctk.BooleanVar(value=on)
+        ctk.CTkSwitch(box, text="พูดตอบด้วยเสียง", variable=self.reply_var, command=self.save_reply,
+                      text_color=APP_THEME["text"], font=ctk.CTkFont(weight="bold")
+                      ).grid(row=0, column=0, sticky="w", padx=(0, 16))
+        ctk.CTkLabel(box, text="ความเร็ว", text_color=APP_THEME["text"]).grid(row=0, column=1, sticky="e")
+        self.speed_var = ctk.DoubleVar(value=speed)
+        ctk.CTkSlider(box, from_=MIN_SPEED, to=MAX_SPEED, variable=self.speed_var,
+                      number_of_steps=round((MAX_SPEED - MIN_SPEED) / SPEED_STEP),
+                      command=lambda _value: self.save_reply()
+                      ).grid(row=0, column=2, sticky="ew", padx=8)
+        self.speed_label = ctk.CTkLabel(box, text="", width=44, text_color=APP_THEME["text"])
+        self.speed_label.grid(row=0, column=3, sticky="w")
+        _button(box, "ทดลองฟัง", self.try_reply, width=110).grid(row=0, column=4, padx=(8, 0))
+        ctk.CTkLabel(tab, text="AutoH พูดคำถามและผลของคำสั่งสั้นๆ (ภาษาไทย ทำงานในเครื่อง ไม่ส่งเสียงออกนอกเครื่อง)"
+                     " · กดปุ่มเสียงเพื่อให้หยุดพูด",
+                     text_color=APP_THEME["text_muted"], font=ctk.CTkFont(size=12), anchor="w",
+                     justify="left", wraplength=640).grid(
+            row=row + 2, column=0, columnspan=3, sticky="ew", padx=PADDING["panel"], pady=(4, 0))
+        self._show_speed()
+
+    def _speed(self) -> float:
+        return round(self.speed_var.get() / SPEED_STEP) * SPEED_STEP
+
+    def _show_speed(self):
+        self.speed_label.configure(text=f"{self._speed():.2f}x")
+
+    def save_reply(self):
+        self._show_speed()
+        if not VoiceAssistant.save_reply_settings(self.reply_var.get(), self._speed()):
+            self._refresh_status("✗ บันทึกลงฐานข้อมูลไม่ได้")
+            return
+        self.host.on_reply_changed()
+        self._refresh_status()
+        self._refresh_status_soon()
+
+    def try_reply(self):
+        message = self.host.try_speak(TRY_SENTENCE, self._speed())
+        self._refresh_status(message or "")
+        self._refresh_status_soon()
+
+    def _refresh_status_soon(self):
+        """The model loads in ~3 s: show "เปิด" once it is ready."""
+        if "กำลังโหลด" in self.host.reply_status():
+            self.after(1000, self._poll_reply_status)
+
+    def _poll_reply_status(self):
+        if not self.winfo_exists():
+            return
+        self._refresh_status()
+        self._refresh_status_soon()
 
     def _build_action_switches(self, tab, row):
         """System commands on/off (v2.1). Saved on every toggle; applies to the next command."""
@@ -128,6 +197,9 @@ class VoiceSettingsWindow(ctk.CTkToplevel):
 
     def _refresh_status(self, extra=""):
         text = f"สถานะ: {self.host.voice_status()}"
+        reply = self.host.reply_status()
+        if reply:
+            text += f" · พูดตอบ: {reply}"
         self.status_label.configure(text=text + (f"\n{extra}" if extra else ""))
 
     def save_general(self):

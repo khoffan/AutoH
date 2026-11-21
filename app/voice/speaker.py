@@ -192,6 +192,10 @@ class Speaker:
         return self._synth is not None
 
     @property
+    def loading(self) -> bool:
+        return self._loader is not None and self._loader.is_alive()
+
+    @property
     def enabled(self) -> bool:
         return self._enabled
 

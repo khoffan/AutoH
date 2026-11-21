@@ -48,7 +48,9 @@ class FakeSpeaker:
 
     def __init__(self, enabled=True, ready=True, error=None):
         self.enabled, self.ready, self.error = enabled, ready, error
+        self.loading = False
         self.events = []          # ("say", text) / ("stop",) / ("reload",) / ("warm_up",)
+        self.forced = []          # (text, speed) said with force=True ("ทดลองฟัง")
         self.loaded = __import__("threading").Thread(target=lambda: None)
 
     @property
@@ -56,7 +58,10 @@ class FakeSpeaker:
         return [event[1] for event in self.events if event[0] == "say"]
 
     def speak(self, text, force=False, speed=None):
-        self.events.append(("say", text))
+        if force:
+            self.forced.append((text, speed))
+        else:
+            self.events.append(("say", text))
         return True
 
     def stop(self):
@@ -67,6 +72,7 @@ class FakeSpeaker:
 
     def warm_up(self):
         self.events.append(("warm_up",))
+        self.ready = self.error is None       # loads at once in the fake
         self.loaded = __import__("threading").Thread(target=lambda: None)
         self.loaded.start()
         return self.loaded
@@ -213,6 +219,39 @@ class ControllerTest(unittest.TestCase):
         speaker = FakeSpeaker(enabled=True, ready=False, error="โหลดเสียงพูดไม่ได้")
         self.make(speaker=speaker).reload_speaker()
         self.assertNotIn(("warm_up",), speaker.events)
+
+    def test_reply_status(self):
+        speaker = FakeSpeaker(enabled=False)
+        va = self.make(speaker=speaker)
+        self.assertEqual(va.reply_status, "ปิด")
+        speaker.enabled = True
+        self.assertEqual(va.reply_status, "เปิด")
+        speaker.ready, speaker.loading = False, True
+        self.assertEqual(va.reply_status, "กำลังโหลด...")
+        speaker.error = "โหลดเสียงพูดไม่ได้: x"
+        self.assertIn("ใช้ไม่ได้", va.reply_status)
+        self.assertEqual(self.make().reply_status, "ใช้ไม่ได้")
+
+    def test_try_speak_ignores_off_switch(self):
+        speaker = FakeSpeaker(enabled=False)
+        va = self.make(speaker=speaker)
+        self.assertIsNone(va.try_speak("ทดลอง", 1.2))
+        self.assertEqual(speaker.forced, [("ทดลอง", 1.2)])
+
+    def test_try_speak_loads_first(self):
+        speaker = FakeSpeaker(enabled=False, ready=False)
+        va = self.make(speaker=speaker)
+        self.assertIn("กำลังโหลด", va.try_speak("ทดลอง", 1.0))
+        for t in __import__("threading").enumerate():
+            if t.name == "speaker-try":
+                t.join(timeout=5)
+        self.assertIn(("warm_up",), speaker.events)
+        self.assertEqual(speaker.forced, [("ทดลอง", 1.0)])
+
+    def test_try_speak_reports_errors(self):
+        va = self.make(speaker=FakeSpeaker(error="โหลดเสียงพูดไม่ได้: ไม่พบไฟล์"))
+        self.assertEqual(va.try_speak("ทดลอง", 1.0), "โหลดเสียงพูดไม่ได้: ไม่พบไฟล์")
+        self.assertEqual(self.make().try_speak("ทดลอง", 1.0), "เสียงพูดใช้ไม่ได้")
 
     def test_open_app_by_voice(self):
         va = self.make("เปิดไลน์")

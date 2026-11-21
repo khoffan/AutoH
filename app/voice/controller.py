@@ -125,6 +125,54 @@ class VoiceAssistant:
         threading.Thread(target=report, name="speaker-load-report", daemon=True).start()
         return loader
 
+    @staticmethod
+    def save_reply_settings(on: bool, speed: float) -> bool:
+        """Voice Settings: "พูดตอบด้วยเสียง" switch and speed. Call reload_speaker() after."""
+        low, high = database.VOICE_REPLY_SPEED_RANGE
+        try:
+            with database.connect() as conn:
+                database.set_setting(conn, "voice_reply", "1" if on else "0")
+                database.set_setting(conn, "voice_reply_speed", f"{max(low, min(high, speed)):g}")
+            return True
+        except sqlite3.Error as exc:
+            print(f"Cannot save voice reply settings: {exc}")
+            return False
+
+    @property
+    def reply_status(self) -> str:
+        """One line for Voice Settings."""
+        if self.speaker is None:
+            return "ใช้ไม่ได้"
+        if self.speaker.error:
+            return f"ใช้ไม่ได้ ({self.speaker.error})"
+        if not self.speaker.enabled:
+            return "ปิด"
+        if self.speaker.ready:
+            return "เปิด"
+        return "กำลังโหลด..." if self.speaker.loading else "เปิด (โหลดเสียงเมื่อใช้ครั้งแรก)"
+
+    def try_speak(self, text: str, speed: float) -> str | None:
+        """The "ทดลองฟัง" button: say `text` even if voice reply is off.
+
+        Returns a message for the window, or None when it is being said now. If the
+        model is not loaded yet it loads (~2 s) and then speaks.
+        """
+        if self.speaker is None:
+            return "เสียงพูดใช้ไม่ได้"
+        if self.speaker.error:
+            return self.speaker.error
+        if self.speaker.ready:
+            self.speaker.speak(text, force=True, speed=speed)
+            return None
+        loader = self.load_speaker()
+
+        def speak_when_loaded():
+            loader.join()
+            if self.speaker.ready:
+                self.speaker.speak(text, force=True, speed=speed)
+        threading.Thread(target=speak_when_loaded, name="speaker-try", daemon=True).start()
+        return "กำลังโหลดเสียงพูด (ครั้งแรกประมาณ 3 วินาที)..."
+
     def say(self, text: str) -> None:
         if self.speaker is not None and text:
             self.speaker.speak(text)

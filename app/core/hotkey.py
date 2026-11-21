@@ -228,6 +228,9 @@ class AutoHController(ctk.CTk):
             on_settings_saved=on_settings_saved,
             on_aliases_changed=lambda: self.voice.reload(self.modes),
             rescan_apps=rescan,
+            reply_status=lambda: self.voice.reply_status,
+            on_reply_changed=self.voice.reload_speaker,
+            try_speak=self.voice.try_speak,
         )
         self.voice_settings_window = show_voice_settings(self, host, self.voice_settings_window)
 

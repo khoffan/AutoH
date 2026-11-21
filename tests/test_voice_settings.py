@@ -54,6 +54,51 @@ class NormalizeVoiceTest(unittest.TestCase):
                     database.normalize_voice(data)
 
 
+class VoiceReplySettingsTest(TempDB):   # v2.2.1
+    def test_normalize_reply_settings(self):
+        cases = {
+            ("voice_reply", "1"): "1", ("voice_reply", True): "1", ("voice_reply", "false"): "0",
+            ("voice_reply", 0): "0",
+            ("voice_reply_speed", "1.1"): "1.1", ("voice_reply_speed", 1): "1",
+            ("voice_reply_speed", 0.8): "0.8", ("voice_reply_speed", "1.30"): "1.3",
+        }
+        for (key, value), expected in cases.items():
+            with self.subTest(key=key, value=value):
+                self.assertEqual(database.normalize_voice({"settings": {key: value}})["settings"][key],
+                                 expected)
+
+    def test_rejects_bad_reply_settings(self):
+        for key, value in (("voice_reply", "yes"), ("voice_reply", "2"), ("voice_reply_speed", "fast"),
+                           ("voice_reply_speed", 2.0), ("voice_reply_speed", 0.5),
+                           ("voice_reply_speed", True), ("voice_reply_speed", "nan")):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    database.normalize_voice({"settings": {key: value}})
+
+    def test_save_and_read(self):
+        from voice.speaker import read_settings
+
+        self.assertEqual(read_settings(), (False, 1.0))           # off by default
+        self.assertTrue(VoiceAssistant.save_reply_settings(True, 1.15))
+        self.assertEqual(read_settings(), (True, 1.15))
+        self.assertTrue(VoiceAssistant.save_reply_settings(False, 9))   # clamped
+        self.assertEqual(read_settings(), (False, 1.3))
+
+    def test_export_import_round_trip(self):
+        self.assertTrue(VoiceAssistant.save_reply_settings(True, 0.9))
+        out = os.path.join(self.tmp, "export.json")
+        load_config.export_config(out)
+        with open(out, encoding="utf-8") as f:
+            settings = json.load(f)["voice"]["settings"]
+        self.assertEqual((settings["voice_reply"], settings["voice_reply_speed"]), ("1", "0.9"))
+
+        self.assertTrue(VoiceAssistant.save_reply_settings(False, 1.0))
+        _modes, voice = load_config.read_import_bundle(out)
+        self.assertTrue(load_config.save_voice(voice))
+        from voice.speaker import read_settings
+        self.assertEqual(read_settings(), (True, 0.9))
+
+
 class ImportExportTest(TempDB):
     def test_round_trip_includes_voice(self):
         self.assertTrue(load_config.save_modes({"work": {"hotkey": "ctrl+alt+t", "apps": {}}}))

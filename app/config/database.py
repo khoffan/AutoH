@@ -387,7 +387,9 @@ def write_alias(conn: sqlite3.Connection, alias: str, target: str, kind: str) ->
     )
 
 
-VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "disabled_actions")   # only these travel in JSON
+# only these travel in JSON; voice_reply* = spoken replies (v2.2.1)
+VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "disabled_actions", "voice_reply", "voice_reply_speed")
+VOICE_REPLY_SPEED_RANGE = (0.8, 1.3)
 ALIAS_KINDS = ("app", "site", "mode")
 
 
@@ -412,6 +414,27 @@ def _check_disabled_actions(value: str) -> str:
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
         raise ValueError('"disabled_actions" must be a JSON list of action names.')
     return json.dumps(sorted(set(names)))
+
+
+def _check_on_off(key: str, value) -> str:
+    """"0" / "1" (JSON true/false and 0/1 accepted too)."""
+    text = str(value).strip().lower()
+    if text in ("1", "true"):
+        return "1"
+    if text in ("0", "false"):
+        return "0"
+    raise ValueError(f'"{key}" must be "0" or "1".')
+
+
+def _check_reply_speed(value) -> str:
+    low, high = VOICE_REPLY_SPEED_RANGE
+    try:
+        speed = float(value)
+    except (TypeError, ValueError):
+        speed = None
+    if isinstance(value, bool) or speed is None or not low <= speed <= high:
+        raise ValueError(f'"voice_reply_speed" must be a number from {low} to {high}.')
+    return f"{speed:g}"
 
 
 def normalize_voice(data) -> dict:
@@ -440,6 +463,10 @@ def normalize_voice(data) -> dict:
             if isinstance(value, list):            # hand-edited files may use a real list
                 value = json.dumps(value)
             settings[key] = _check_disabled_actions(str(value))
+        elif key == "voice_reply":
+            settings[key] = _check_on_off(key, value)
+        elif key == "voice_reply_speed":
+            settings[key] = _check_reply_speed(value)
         else:
             settings[key] = str(value).strip()
     return {"aliases": aliases, "settings": settings}
