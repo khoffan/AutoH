@@ -2,11 +2,13 @@
 
 Confirm and pick block (wait_window) on the Tk thread and always end: no answer
 before the timeout counts as "no" / "none", so nothing runs without the user.
+With voice reply on (v2.2.1) each window says its question once when it opens.
 """
 from __future__ import annotations
 
 import customtkinter as ctk
 from ui.theme import APP_THEME
+from voice import replies
 from voice.answers import is_cancel, pick_index, yes_no
 
 CONFIRM_TIMEOUT_S = 8
@@ -77,7 +79,8 @@ class _Dialog(ctk.CTkToplevel):
         self._remaining -= 1
         self.after(1000, self._tick)
 
-    def run(self, voice_hint: str = ""):
+    def run(self, voice_hint: str = "", spoken: str = ""):
+        """`spoken`: said once when the window opens; cut off when it closes."""
         self._timer.pack(side="bottom", pady=(0, 10))
         listening = self._voice is not None and self.on_voice is not None
         if listening:
@@ -88,11 +91,16 @@ class _Dialog(ctk.CTkToplevel):
         self.lift()
         self.focus_force()
         self.grab_set()
+        say = getattr(self._voice, "say", None)
+        if say is not None and spoken:
+            say(spoken)
         try:
             self.wait_window()
         finally:
             if listening and self._voice.answer is self.on_voice:
                 self._voice.answer = None
+            if say is not None and spoken:
+                self._voice.stop_speaking()
         return self.result
 
     def not_understood(self, text: str):
@@ -130,7 +138,7 @@ def ask_confirm(master, question: str, timeout_s: int = CONFIRM_TIMEOUT_S, voice
                   text_color=APP_THEME["text"], hover_color=APP_THEME["panel_border"]
                   ).pack(side="left", expand=True, fill="x", padx=(6, 0))
     dialog.bind("<Return>", lambda _e: dialog.choose(True))
-    return dialog.run("\"ใช่\" / \"ไม่\"") is True
+    return dialog.run("\"ใช่\" / \"ไม่\"", replies.confirm_text(question)) is True
 
 
 class _Countdown(_Dialog):
@@ -166,7 +174,7 @@ def ask_countdown(master, label: str, seconds: int, voice=None) -> bool:
                   fg_color=APP_THEME["danger"], hover_color=APP_THEME["danger_hover"],
                   text_color=APP_THEME["danger_text"]).pack(fill="x", padx=16)
     dialog._timer.configure(font=ctk.CTkFont(size=14, weight="bold"), text_color=APP_THEME["danger"])
-    return dialog.run("\"ยกเลิก\"") is True
+    return dialog.run("\"ยกเลิก\"", replies.countdown_text(label, seconds)) is True
 
 
 def ask_pick(master, heard: str, options: list[tuple[str, str, float]],
@@ -198,4 +206,4 @@ def ask_pick(master, heard: str, options: list[tuple[str, str, float]],
                       fg_color=APP_THEME["surface_alt"], text_color=APP_THEME["text"],
                       hover_color=APP_THEME["selection"]).pack(fill="x", padx=16, pady=3)
         dialog.bind(str(n), lambda _e, k=kind, v=name: dialog.choose((k, v)))
-    return dialog.run("เลขข้อ เช่น \"สอง\" หรือ \"ยกเลิก\"")
+    return dialog.run("เลขข้อ เช่น \"สอง\" หรือ \"ยกเลิก\"", replies.pick_text(heard, options))

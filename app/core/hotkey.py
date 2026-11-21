@@ -19,6 +19,7 @@ from core import autostart
 from ui.tray import TrayActions, TrayIcon
 from ui.voice_dialogs import Toast, ask_confirm, ask_countdown, ask_pick
 from voice.controller import VoiceAssistant, VoiceUI
+from voice.speaker import Speaker
 
 DEBOUNCE_SECOND = 2
 VOICE_KEY_POLL_MS = 50
@@ -59,7 +60,7 @@ class AutoHController(ctk.CTk):
             pick=lambda heard, options: ask_pick(self, heard, options, voice=self.voice) if options else None,
             run_mode=self.voice_run_mode,
             countdown=lambda label, seconds: ask_countdown(self, label, seconds, voice=self.voice),
-        ))
+        ), speaker=Speaker())
         self.voice_hotkey = ""          # set by register_voice_hotkey()
 
         self.protocol("WM_DELETE_WINDOW", self.stop_system)
@@ -215,6 +216,7 @@ class AutoHController(ctk.CTk):
 
         def on_settings_saved():
             self.register_voice_hotkey()
+            self.voice.reload_speaker()
             write_log(f"Voice settings saved: enabled={VoiceAssistant.enabled()} hotkey={self.voice_hotkey}")
 
         host = VoiceSettingsHost(
@@ -299,6 +301,7 @@ class AutoHController(ctk.CTk):
     def on_voice_imported(self):
         self.register_voice_hotkey()
         self.voice.reload(self.modes)
+        self.voice.reload_speaker()
 
     def on_modes_changed(self, modes, message):
         self.modes = modes
@@ -361,6 +364,8 @@ class AutoHController(ctk.CTk):
 
         if self.voice.recorder.is_recording:
             self.voice.recorder.stop()
+        if self.voice.speaker is not None:
+            self.voice.speaker.shutdown()
         for window in (self.config_window, self.status_window, self.toast, self.voice_settings_window):
             if window is not None and window.winfo_exists():
                 window.destroy()

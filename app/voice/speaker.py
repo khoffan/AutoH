@@ -178,6 +178,7 @@ class Speaker:
         self._closed = False
         self._play_failed = False     # log the device error once, not every sentence
         self._worker: threading.Thread | None = None
+        self._loader: threading.Thread | None = None
         self.reload()
 
     # ------------------------------------------------------------ state
@@ -212,17 +213,24 @@ class Speaker:
     # ------------------------------------------------------------ loading
 
     def warm_up(self) -> threading.Thread:
-        """Load the model in the background (~2 s). `error` is set if it cannot load."""
-        def run():
-            try:
-                synth = self._synth_factory()
-            except Exception as exc:   # missing package / model file / onnxruntime problem
-                self._error = f"โหลดเสียงพูดไม่ได้: {exc}"
-                return
-            self._synth = synth
-        thread = threading.Thread(target=run, name="speaker-warmup", daemon=True)
-        thread.start()
-        return thread
+        """Load the model in the background (~2 s). `error` is set if it cannot load.
+
+        Loads once: later calls return the same thread (already finished when loaded).
+        """
+        with self._cond:
+            if self._loader is not None:
+                return self._loader
+
+            def run():
+                try:
+                    synth = self._synth_factory()
+                except Exception as exc:   # missing package / model file / onnxruntime problem
+                    self._error = f"โหลดเสียงพูดไม่ได้: {exc}"
+                    return
+                self._synth = synth
+            self._loader = threading.Thread(target=run, name="speaker-warmup", daemon=True)
+            self._loader.start()
+            return self._loader
 
     # ------------------------------------------------------------ speaking
 

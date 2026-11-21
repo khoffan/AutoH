@@ -3,6 +3,7 @@
 UI-agnostic: the Tk app passes callbacks. Threading:
 - begin()/end() and handle_text() run on the UI thread.
 - Transcription runs on a worker thread; the result comes back via `ui_call`.
+- Spoken replies (v2.2.1, optional `speaker`) never block: Speaker has its own thread.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from typing import Callable
 
 from config import database
 from core.logger import write_log
-from voice import app_index
+from voice import app_index, replies
 from voice.actions import ActionContext
 from voice.pipeline import (
     apply_pick, declined_term, execute, history_record, interpret_detail, picker_options,
@@ -37,10 +38,11 @@ class VoiceUI:
 
 
 class VoiceAssistant:
-    def __init__(self, ui: VoiceUI, transcriber=None, recorder=None):
+    def __init__(self, ui: VoiceUI, transcriber=None, recorder=None, speaker=None):
         self.ui = ui
         self.transcriber = transcriber or Transcriber()
         self.recorder = recorder or PushToTalkRecorder()
+        self.speaker = speaker            # voice.speaker.Speaker, or None = never speak
         self.ctx = ActionContext(apps={}, modes={}, aliases={})
         self.busy = False
         self.answer: Callable[[str], None] | None = None   # set while a question window is open
@@ -93,6 +95,43 @@ class VoiceAssistant:
                 write_log(f"Voice model loaded in {time.perf_counter() - started:.1f}s", "VOICE")
 
         threading.Thread(target=report, name="voice-load-report", daemon=True).start()
+        self.reload_speaker()
+
+    def reload_speaker(self) -> None:
+        """Re-read the voice reply settings; load the TTS model only once it is turned on
+        (off by default, so most users never pay its ~2 s / RAM)."""
+        if self.speaker is None:
+            return
+        self.speaker.reload()
+        if (self.speaker.enabled and not self.speaker.ready and self.speaker.error is None
+                and self.enabled()):
+            self.load_speaker()
+
+    def load_speaker(self) -> threading.Thread | None:
+        """Start loading the TTS model (once) and log how it went."""
+        if self.speaker is None:
+            return None
+        started = time.perf_counter()
+        loader = self.speaker.warm_up()
+        if self.speaker.ready:
+            return loader
+
+        def report():
+            loader.join()
+            if self.speaker.error:
+                write_log(f"Voice reply not loaded: {self.speaker.error}", "WARN")
+            else:
+                write_log(f"Voice reply loaded in {time.perf_counter() - started:.1f}s", "VOICE")
+        threading.Thread(target=report, name="speaker-load-report", daemon=True).start()
+        return loader
+
+    def say(self, text: str) -> None:
+        if self.speaker is not None and text:
+            self.speaker.speak(text)
+
+    def stop_speaking(self) -> None:
+        if self.speaker is not None:
+            self.speaker.stop()
 
     def reload(self, modes: dict) -> None:
         apps = dict(app_index.load(modes))
@@ -124,7 +163,9 @@ class VoiceAssistant:
 
         While a confirm / pick / countdown window is open (`answer` is set), the key
         records an answer to it ("ใช่", "สอง", "ยกเลิก") instead of a new command.
+        Any reply being spoken stops first: AutoH must not hear itself.
         """
+        self.stop_speaking()
         if self.recorder.is_recording or (self.busy and self.answer is None):
             return False
         if self.transcriber.error:
@@ -157,14 +198,14 @@ class VoiceAssistant:
             text = self.transcriber.transcribe(audio)
         except Exception as exc:
             if isinstance(exc, TranscriberUnavailable):
-                message = f"สั่งด้วยเสียงไม่ได้: {exc}"
+                message, spoken = f"สั่งด้วยเสียงไม่ได้: {exc}", "สั่งด้วยเสียงไม่ได้ค่ะ"
             else:
                 write_log(f"Voice transcribe error: {exc}", "ERROR")
-                message = "แปลงเสียงไม่สำเร็จ"
+                message, spoken = "แปลงเสียงไม่สำเร็จ", "แปลงเสียงไม่สำเร็จค่ะ"
             if answering:   # the command that asked is still running: report only, stay busy
                 self.ui.ui_call(self.ui.show, message, 4000)
             else:
-                self.ui.ui_call(self._finish, message)
+                self.ui.ui_call(self._finish, message, spoken)
             return
         self.ui.ui_call(self._deliver_answer if answering else self.handle_text, text)
 
@@ -174,9 +215,11 @@ class VoiceAssistant:
         if self.answer is not None:
             self.answer(text)
 
-    def _finish(self, message: str) -> None:
+    def _finish(self, message: str, spoken: str = "") -> None:
+        """End of a command: toast `message`, say `spoken` (a short sentence, or nothing)."""
         self.busy = False
         self.ui.show(message, 4000)
+        self.say(spoken)
 
     # ------------------------------------------------------------ commands
 
@@ -184,7 +227,7 @@ class VoiceAssistant:
         """UI thread: text -> (pick) -> (confirm) -> run -> history."""
         try:
             if not text:
-                self._finish("ไม่ได้ยินเสียงพูด")
+                self._finish("ไม่ได้ยินเสียงพูด", "ไม่ได้ยินเสียงพูดค่ะ")
                 return
             self.ui.show(f"ได้ยิน: \"{text}\"", None)
             resolved, rejected = interpret_detail(text, self.ctx)
@@ -207,10 +250,11 @@ class VoiceAssistant:
                     results = execute(resolved, self.ctx, self.ui.confirm, save_alias=_save_alias,
                               countdown=self.ui.countdown)
             self._record(text, resolved, results)
-            self._finish(_summary(text, resolved, rejected, results))
+            self._finish(_summary(text, resolved, rejected, results),
+                         replies.result_text(text, resolved, rejected, results))
         except Exception as exc:   # never leave the assistant stuck in busy
             write_log(f"Voice handle error: {exc}", "ERROR")
-            self._finish("เกิดข้อผิดพลาด ดู log")
+            self._finish("เกิดข้อผิดพลาด ดู log", "เกิดข้อผิดพลาดค่ะ")
 
     def _record(self, text, resolved, results) -> None:
         source, actions, result = history_record(resolved, results)

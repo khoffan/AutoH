@@ -234,7 +234,30 @@ class SpokenAnswerTest(unittest.TestCase):
         root.after(300, lambda: voice.answer("ไม่"))
         self.assertFalse(ask_confirm(root, "ทดสอบ?", voice=voice))
         self.assertIsNone(voice.answer)                     # released after the window closed
+
+        # v2.2.1 voice reply: each window says its question once. Same Tk root on purpose:
+        # an extra CTk() root here made the real ASR test that follows ~10x slower.
+        from ui.voice_dialogs import ask_countdown, ask_pick
+
+        voice = mock.Mock(answer=None)
+        root.after(300, lambda: voice.answer("ใช่"))
+        ask_confirm(root, "ปิดเครื่อง ใช่ไหม?", voice=voice)
+        voice.say.assert_called_with("ปิดเครื่อง ใช่ไหมคะ")
+        self.assertEqual(voice.stop_speaking.call_count, 1)   # cut off when the window closed
+
+        root.after(300, lambda: voice.answer("สอง"))
+        ask_pick(root, "โน้ต", [("app", "OneNote", 0.8), ("app", "Notepad", 0.7)], voice=voice)
+        voice.say.assert_called_with("หมายถึงอันไหนคะ หนึ่ง OneNote สอง Notepad")
+
+        root.after(300, lambda: voice.answer("ยกเลิก"))
+        ask_countdown(root, "ปิดเครื่อง", 30, voice=voice)
+        voice.say.assert_called_with("จะปิดเครื่องใน 30 วินาที พูดว่ายกเลิกเพื่อหยุดได้ค่ะ")
+        self.assertEqual(voice.say.call_count, 3)              # once per window, not every tick
         root.destroy()
+        # Free the Tk objects here, on the main thread. Left to a later GC run, they can be
+        # collected inside another test's worker thread, where Tcl calls block for seconds.
+        import gc
+        gc.collect()
 
 
 class BrightnessTest(unittest.TestCase):

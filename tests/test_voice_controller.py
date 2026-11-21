@@ -43,6 +43,35 @@ class FakeRecorder:
         return np.zeros(int(self.seconds * 16000), np.float32)
 
 
+class FakeSpeaker:
+    """Records what the assistant says / when it is silenced (voice.speaker.Speaker API)."""
+
+    def __init__(self, enabled=True, ready=True, error=None):
+        self.enabled, self.ready, self.error = enabled, ready, error
+        self.events = []          # ("say", text) / ("stop",) / ("reload",) / ("warm_up",)
+        self.loaded = __import__("threading").Thread(target=lambda: None)
+
+    @property
+    def said(self):
+        return [event[1] for event in self.events if event[0] == "say"]
+
+    def speak(self, text, force=False, speed=None):
+        self.events.append(("say", text))
+        return True
+
+    def stop(self):
+        self.events.append(("stop",))
+
+    def reload(self):
+        self.events.append(("reload",))
+
+    def warm_up(self):
+        self.events.append(("warm_up",))
+        self.loaded = __import__("threading").Thread(target=lambda: None)
+        self.loaded.start()
+        return self.loaded
+
+
 class ControllerTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()
@@ -61,10 +90,15 @@ class ControllerTest(unittest.TestCase):
         self.confirm_answer, self.pick_answer = True, None
 
     def tearDown(self):
+        # start() / reload_speaker() log from background threads: let them finish while
+        # write_log is still patched, or they write into the real autoh.db log.
+        for thread in __import__("threading").enumerate():
+            if thread.name.endswith("-load-report"):
+                thread.join(timeout=5)
         for p in self.patches:
             p.stop()
 
-    def make(self, text="", error=None, seconds=1.0):
+    def make(self, text="", error=None, seconds=1.0, speaker=None):
         ui = VoiceUI(
             ui_call=lambda func, *args: func(*args),      # run "UI thread" work inline
             show=lambda text, ms=None: self.shown.append(text),
@@ -72,7 +106,8 @@ class ControllerTest(unittest.TestCase):
             pick=lambda heard, options: self.picks.append((heard, options)) or self.pick_answer,
             run_mode=self.modes_run.append,
         )
-        va = VoiceAssistant(ui, transcriber=FakeTranscriber(text, error), recorder=FakeRecorder(seconds))
+        va = VoiceAssistant(ui, transcriber=FakeTranscriber(text, error), recorder=FakeRecorder(seconds),
+                            speaker=speaker)
         va.reload(MODES)
         va.ctx.open_app = lambda path, name: self.opened.append(name)
         va.ctx.open_url = lambda url: self.opened.append(url)
@@ -89,6 +124,95 @@ class ControllerTest(unittest.TestCase):
     def history(self):
         with database.connect() as conn:
             return database.read_history(conn)
+
+    # ------------------------------------------------------------ spoken replies (v2.2.1)
+
+    def test_result_is_spoken(self):
+        speaker = FakeSpeaker()
+        va = self.make("เปิดไลน์", speaker=speaker)
+        self.speak(va)
+        self.assertEqual(speaker.said, ["เปิด LINE แล้วค่ะ"])
+        self.assertIn("✓", self.shown[-1])            # the toast is unchanged
+
+    def test_voice_key_silences_before_recording(self):
+        speaker = FakeSpeaker()
+        va = self.make("เปิดไลน์", speaker=speaker)
+        recorder = va.recorder
+        original_start = recorder.start
+
+        def start():
+            speaker.events.append(("recording",))
+            original_start()
+        recorder.start = start
+        self.assertTrue(va.begin())
+        self.assertEqual(speaker.events, [("stop",), ("recording",)])
+
+    def test_voice_key_silences_even_when_busy(self):
+        speaker = FakeSpeaker()
+        va = self.make(speaker=speaker)
+        va.busy = True
+        self.assertFalse(va.begin())
+        self.assertEqual(speaker.events, [("stop",)])
+
+    def test_status_messages_are_not_spoken(self):
+        speaker = FakeSpeaker()
+        va = self.make("เปิดไลน์", speaker=speaker)
+        self.speak(va)
+        self.assertTrue(any("กำลังฟัง" in text for text in self.shown))
+        self.assertTrue(any("ได้ยิน" in text for text in self.shown))
+        self.assertEqual(len(speaker.said), 1)
+
+    def test_not_understood_and_silence_spoken(self):
+        speaker = FakeSpeaker()
+        self.speak(self.make("ทำอะไรสักอย่างที่ไม่มี", speaker=speaker))
+        self.speak(self.make("", speaker=speaker))
+        self.assertEqual(speaker.said, ["ไม่เข้าใจคำสั่งค่ะ", "ไม่ได้ยินเสียงพูดค่ะ"])
+
+    def test_short_press_is_not_spoken(self):
+        speaker = FakeSpeaker()
+        va = self.make("เปิดไลน์", seconds=0.1, speaker=speaker)
+        self.speak(va)
+        self.assertEqual(speaker.said, [])
+
+    def test_disabled_action_spoken(self):
+        speaker = FakeSpeaker()
+        va = self.make("ล็อกเครื่อง", speaker=speaker)
+        va.ctx.disabled = {"lock_screen"}
+        self.speak(va)
+        self.assertEqual(speaker.said, ["คำสั่ง ล็อกเครื่อง ถูกปิดใช้ไว้ค่ะ"])
+
+    def test_handle_error_spoken(self):
+        speaker = FakeSpeaker()
+        va = self.make("เปิดไลน์", speaker=speaker)
+        with mock.patch.object(ctrl, "interpret_detail", side_effect=RuntimeError("boom")):
+            self.speak(va)
+        self.assertEqual(speaker.said, ["เกิดข้อผิดพลาดค่ะ"])
+        self.assertFalse(va.busy)
+
+    def test_no_speaker_is_silent(self):
+        va = self.make("เปิดไลน์")
+        self.speak(va)                                  # must not fail without a speaker
+        self.assertEqual(self.opened, ["LINE"])
+
+    def test_model_loads_only_when_reply_is_on(self):
+        off = FakeSpeaker(enabled=False, ready=False)
+        self.make(speaker=off).start()
+        self.assertNotIn(("warm_up",), off.events)
+        on = FakeSpeaker(enabled=True, ready=False)
+        self.make(speaker=on).start()
+        self.assertIn(("warm_up",), on.events)
+
+    def test_reload_speaker_after_settings_saved(self):
+        speaker = FakeSpeaker(enabled=False, ready=False)
+        va = self.make(speaker=speaker)
+        speaker.enabled = True                          # user turned voice reply on
+        va.reload_speaker()
+        self.assertEqual(speaker.events[-2:], [("reload",), ("warm_up",)])
+
+    def test_load_error_not_retried(self):
+        speaker = FakeSpeaker(enabled=True, ready=False, error="โหลดเสียงพูดไม่ได้")
+        self.make(speaker=speaker).reload_speaker()
+        self.assertNotIn(("warm_up",), speaker.events)
 
     def test_open_app_by_voice(self):
         va = self.make("เปิดไลน์")
