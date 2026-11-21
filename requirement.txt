@@ -10,3 +10,5 @@ pythaiasr
 pystray
 Pillow
 pycaw
+# spoken replies (v2.2.1): MakHam Paradee, bundled offline model (pulls pythainlp, huggingface_hub)
+pythaitts==1.0.0

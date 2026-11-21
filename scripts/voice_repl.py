@@ -4,6 +4,13 @@
     venv\\Scripts\\python.exe scripts\\voice_repl.py --dry-run  # show only, open nothing
     venv\\Scripts\\python.exe scripts\\voice_repl.py --db       # use autoh.db (modes, aliases, app index)
     venv\\Scripts\\python.exe scripts\\voice_repl.py --mic --dry-run   # Enter = talk, Enter = stop
+    venv\\Scripts\\python.exe scripts\\voice_repl.py --speak --dry-run # AutoH answers out loud (v2.2.1)
+
+Spoken replies (--speak, MakHam Paradee, offline): questions, choices, the countdown
+and the result are said out loud, like the app with "พูดตอบด้วยเสียง" on.
+    --speed 1.2        speaking speed 0.8-1.3 (default 1.0)
+    :say <text>        say any text
+    :test              say the standard listening set, Enter = next sentence
 
 System commands (v2.1 M1): ปิด chrome, เสียง 30, เพิ่มเสียง, ปิดเสียง, ล็อกเครื่อง,
 พักเครื่อง, ปิดเครื่อง, รีสตาร์ท. Sleep/shutdown/restart are only simulated unless
@@ -27,6 +34,62 @@ from voice.actions import ActionContext  # noqa: E402
 from voice.pipeline import (  # noqa: E402
     apply_pick, declined_term, execute, interpret_detail, picker_options,
 )
+from voice import replies  # noqa: E402
+
+# Listening set for :test - English app names, numbers, questions, choices.
+LISTENING_SET = (
+    "เปิด Notepad แล้วค่ะ",
+    "เปิด OneNote แล้วค่ะ",
+    "เปิด Google Chrome แล้วค่ะ",
+    "เปิด Visual Studio Code แล้วค่ะ",
+    "เปิด LINE แล้วค่ะ",
+    "เปิด Spotify แล้วค่ะ",
+    "เปิด YouTube แล้วค่ะ",
+    "เปิด Gmail แล้วค่ะ",
+    "เปิด ChatGPT แล้วค่ะ",
+    "เปิด GitHub แล้วค่ะ",
+    "Chrome ไม่มีหน้าต่างให้ปิดค่ะ",
+    "AutoH พร้อมใช้งานแล้วค่ะ",
+    "เสียง 30% แล้วค่ะ",
+    "ความสว่าง 75% แล้วค่ะ",
+    "ปิดเครื่อง ใช่ไหมคะ",
+    "จะรีสตาร์ทเครื่องใน 30 วินาที พูดว่ายกเลิกเพื่อหยุดได้ค่ะ",
+    "หมายถึงอันไหนคะ หนึ่ง OneNote สอง Notepad สาม ค้นหาใน Google",
+    "ทำแล้ว 2 คำสั่งค่ะ",
+    "ไม่เข้าใจคำสั่งค่ะ",
+    "คำสั่ง ปิดเครื่อง ถูกปิดใช้ไว้ค่ะ",
+)
+
+
+class Voice:
+    """Spoken replies for the REPL; every method is a no-op without --speak."""
+
+    def __init__(self, enabled: bool, speed: float):
+        self.speaker = None
+        if not enabled:
+            return
+        from voice.speaker import Speaker
+
+        started = time.perf_counter()
+        self.speaker = Speaker(settings=lambda: (True, speed),
+                               log=lambda message, level="WARN": print(f"   [{level}] {message}"))
+        self.speaker.warm_up().join()
+        if self.speaker.error:
+            sys.exit(self.speaker.error)
+        print(f"Voice reply loaded in {time.perf_counter() - started:.1f}s (speed {self.speaker.speed}).")
+
+    def say(self, text: str) -> None:
+        if self.speaker is not None and text:
+            print(f"   🔊 {text}")
+            self.speaker.speak(text)
+
+    def stop(self) -> None:
+        if self.speaker is not None:
+            self.speaker.stop()
+
+    def close(self) -> None:
+        if self.speaker is not None:
+            self.speaker.shutdown()
 
 
 class FakeSystem:
@@ -83,12 +146,13 @@ def build_context(use_db: bool, dry_run: bool) -> ActionContext:
     return ctx
 
 
-def countdown_prompt(seconds_override: int | None):
+def countdown_prompt(seconds_override: int | None, voice: Voice):
     """Console version of the app's countdown: any key cancels, otherwise it goes ahead."""
     import msvcrt
 
     def countdown(label: str, seconds: int) -> bool:
         seconds = seconds_override or seconds
+        voice.say(replies.countdown_text(label, seconds))
         for left in range(seconds, 0, -1):
             print(f"\r   ⏳ {label} ใน {left} วินาที — กดปุ่มใดก็ได้เพื่อยกเลิก ", end="", flush=True)
             for _ in range(10):
@@ -102,8 +166,13 @@ def countdown_prompt(seconds_override: int | None):
     return countdown
 
 
-def confirm(question: str) -> bool:
-    return input(f"   ? {question} [y/N] ").strip().lower() in ("y", "yes", "ใช่")
+def confirm_prompt(voice: Voice):
+    def confirm(question: str) -> bool:
+        voice.say(replies.confirm_text(question))
+        answer = input(f"   ? {question} [y/N] ").strip().lower() in ("y", "yes", "ใช่")
+        voice.stop()
+        return answer
+    return confirm
 
 
 def alias_saver(use_db: bool):
@@ -119,9 +188,11 @@ def alias_saver(use_db: bool):
     return save
 
 
-def pick(term: str, ctx: ActionContext):
+def pick(term: str, ctx: ActionContext, voice: Voice):
     """Same choices as the app's pick dialog. Returns (kind, name) or None."""
     options = picker_options(term, ctx)
+    if options:
+        voice.say(replies.pick_text(term, options))
     print("   หมายถึงอันไหน? (Enter = ไม่ใช่ทั้งหมด)")
     for n, (kind, name, s) in enumerate(options, 1):
         if kind == "web_search":
@@ -131,6 +202,7 @@ def pick(term: str, ctx: ActionContext):
         else:
             print(f"     {n}. {name} [{kind}] {s:.2f}")
     choice = input("   เลือก: ").strip()
+    voice.stop()
     if choice.isdigit() and 1 <= int(choice) <= len(options):
         kind, name, _ = options[int(choice) - 1]
         return kind, name
@@ -146,6 +218,8 @@ def main():
                         help="really sleep / shut down / restart (default: simulated)")
     parser.add_argument("--disable", default="", help="comma-separated actions to turn off")
     parser.add_argument("--countdown", type=int, help="seconds for the shutdown/restart countdown")
+    parser.add_argument("--speak", action="store_true", help="AutoH answers out loud (MakHam Paradee)")
+    parser.add_argument("--speed", type=float, default=1.0, help="speaking speed 0.8-1.3 (with --speak)")
     opts = parser.parse_args()
 
     for stream in (sys.stdin, sys.stdout):
@@ -160,7 +234,9 @@ def main():
     elif not opts.real_power:
         ctx.system = FakeSystem(real=SystemControl())
     ctx.disabled = {name.strip() for name in opts.disable.split(",") if name.strip()}
-    countdown = countdown_prompt(opts.countdown)
+    voice = Voice(opts.speak, opts.speed)
+    countdown = countdown_prompt(opts.countdown, voice)
+    confirm = confirm_prompt(voice)
     save = alias_saver(opts.db)
     print(f"{len(ctx.apps)} apps, {len(ctx.modes)} modes, {len(ctx.aliases)} aliases.")
     power = "REAL" if opts.real_power and not opts.dry_run else "simulated"
@@ -178,6 +254,8 @@ def main():
     else:
         print("Type a command (e.g. เปิดไลน์, ปิด chrome, เสียง 30, ล็อกเครื่อง). "
               "':apps' lists apps, empty line quits.\n")
+    if opts.speak:
+        print("':say <text>' says any text, ':test' says the listening set.\n")
 
     while True:
         try:
@@ -185,6 +263,7 @@ def main():
         except (EOFError, KeyboardInterrupt):
             break
         if opts.mic and text == "":
+            voice.stop()                       # like the app: never record AutoH's own voice
             recorder.start()
             input("   ● กำลังฟัง... (Enter = หยุด) ")
             audio = recorder.stop()
@@ -199,12 +278,23 @@ def main():
         if text == ":apps":
             print("\n".join(f"   {name}" for name in sorted(ctx.apps)))
             continue
+        if text.startswith(":say "):
+            voice.say(text[len(":say "):].strip())
+            continue
+        if text == ":test":
+            for n, sentence in enumerate(LISTENING_SET, 1):
+                print(f"   [{n}/{len(LISTENING_SET)}]", end="")
+                voice.say(sentence)
+                if input("   Enter = next, q = stop ").strip().lower() == "q":
+                    break
+            voice.stop()
+            continue
 
         resolved, rejected = interpret_detail(text, ctx)
         for exc in rejected:
             print(f"   x {exc}")
             if exc.term:
-                resolved, rejected = apply_pick(pick(exc.term, ctx), exc.term, text, ctx, save)
+                resolved, rejected = apply_pick(pick(exc.term, ctx, voice), exc.term, text, ctx, save)
                 break
         for item in resolved:
             print(f"   -> {item.label} (score {item.score:.2f}"
@@ -214,9 +304,12 @@ def main():
             print(f"   = {result}")
         term = declined_term(results)          # same as the app: "no" to a guess -> pick
         if term:
-            resolved, _ = apply_pick(pick(term, ctx), term, text, ctx, save)
-            for item, result in execute(resolved, ctx, confirm, save_alias=save, countdown=countdown):
+            resolved, rejected = apply_pick(pick(term, ctx, voice), term, text, ctx, save)
+            results = execute(resolved, ctx, confirm, save_alias=save, countdown=countdown)
+            for item, result in results:
                 print(f"   = {item.label}: {result}")
+        voice.say(replies.result_text(text, resolved, rejected, results))
+    voice.close()
 
 
 if __name__ == "__main__":
