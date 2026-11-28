@@ -14,6 +14,18 @@ Changes made for AutoH: weights quantized to int8 with ONNX Runtime
 (dynamic quantization) to reduce size from 483 MB to 138 MB.
 Use is also subject to the OpenTyphoon terms: https://opentyphoon.ai
 
+Text-to-speech voice (spoken replies, v2.2.1)
+---------------------------------------------
+MakHam TTS "Paradee" voice, from PyThaiTTS (pythainlp/pythaitts)
+  licensed Apache License 2.0
+  https://github.com/pythainlp/pythaitts
+  https://huggingface.co/pythainlp/MakHamTTS
+FastThaiG2P (part of PyThaiTTS), Copyright 2026 Charin Polpanumas and
+  Amazon Web Services, licensed Apache License 2.0
+Thai Language Toolkit (TLTK) 1.3.8 word/syllable segmentation (part of
+  FastThaiG2P), BSD-3-Clause - full notice at the end of this file
+The voice runs offline. Nothing is downloaded while AutoH speaks.
+
 Libraries
 ---------
 pythaiasr        Apache License 2.0   https://github.com/PyThaiNLP/pythaiasr
@@ -29,4 +41,50 @@ pystray          LGPL-3.0             https://github.com/moses-palmer/pystray
 Pillow           MIT-CMU (HPND)       https://python-pillow.org
 pycaw            MIT                  https://github.com/AndreMiras/pycaw
 comtypes         MIT                  https://github.com/enthought/comtypes
+pythaitts        Apache License 2.0   https://github.com/pythainlp/pythaitts
+pythainlp        Apache License 2.0   https://github.com/PyThaiNLP/pythainlp
+huggingface_hub  Apache License 2.0   https://github.com/huggingface/huggingface_hub
+soundfile        BSD-3-Clause         https://github.com/bastibe/python-soundfile
+libsndfile       LGPL-2.1             https://github.com/libsndfile/libsndfile
+                 (unmodified DLL; source at the link above)
+chardet          LGPL-2.1-or-later    https://github.com/chardet/chardet
+                 (unmodified; source at the link above)
+certifi          MPL-2.0              https://github.com/certifi/python-certifi
+tqdm             MPL-2.0 AND MIT      https://github.com/tqdm/tqdm
 Python           PSF License          https://www.python.org
+
+Also bundled as dependencies of the libraries above, unmodified:
+  Apache-2.0: requests, tzdata, packaging (Apache-2.0 OR BSD-2-Clause)
+  BSD-3-Clause: click, httpx2, httpcore2, fsspec, idna, starlette, jinja2,
+    MarkupSafe, colorama
+  MIT: PyYAML, filelock, anyio, h11, fastapi, rich, markdown-it-py, mdurl,
+    urllib3, charset-normalizer, six, truststore, typing-inspection,
+    annotated-doc, setuptools
+  PSF-2.0: typing_extensions
+
+Thai Language Toolkit (TLTK) notice
+-----------------------------------
+Copyright (c) 2018 Dept of Linguistics, Chulalongkorn University. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
