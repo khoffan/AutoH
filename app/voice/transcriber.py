@@ -16,6 +16,25 @@ SAMPLE_RATE = 16000
 _ENCODER = "encoder-fastconformer-quran-ar{suffix}.onnx"
 _DECODER = "decoder_joint-fastconformer-quran-ar{suffix}.onnx"
 _VOCAB = "vocab.json"
+# onnxruntime's default (one thread per core + busy-wait spinning) made ASR slower and used
+# ~14x more CPU: 906 ms / 7.4 CPU-s per command vs 276 ms / 0.55 CPU-s with 4 threads (v2.2.2).
+MAX_THREADS = 4
+
+
+def asr_threads(cores: int | None = None) -> int:
+    """4 threads, but at most half the logical cores (min 1)."""
+    return max(1, min(MAX_THREADS, (cores or os.cpu_count() or 2) // 2))
+
+
+def _cpu_friendly_options(base, threads: int):
+    """Subclass of onnxruntime.SessionOptions (`base`): few threads, no spin-waiting between runs."""
+    class Options(base):
+        def __init__(self):
+            super().__init__()
+            self.intra_op_num_threads = threads
+            self.inter_op_num_threads = 1
+            self.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return Options
 
 
 class TranscriberUnavailable(Exception):
@@ -61,12 +80,21 @@ class Transcriber:
             self._error = f"ไม่พบไฟล์ model เสียง (models/{MODEL_NAME})"
             raise TranscriberUnavailable(self._error)
         try:
+            import onnxruntime as ort
             from pythaiasr.typhoon import FastConformerRNNT
 
             encoder, decoder, vocab = files
-            self._model = FastConformerRNNT(
-                encoder_path=encoder, decoder_path=decoder, vocab_path=vocab, device="cpu"
-            )
+            # pythaiasr builds its sessions from ort.SessionOptions() and takes no options,
+            # so swap the class only while it loads (rebuilding the sessions costs +2.5 s).
+            # A TTS session created by another thread in this window gets the same options: harmless.
+            original = ort.SessionOptions
+            ort.SessionOptions = _cpu_friendly_options(original, asr_threads())
+            try:
+                self._model = FastConformerRNNT(
+                    encoder_path=encoder, decoder_path=decoder, vocab_path=vocab, device="cpu"
+                )
+            finally:
+                ort.SessionOptions = original
         except Exception as exc:  # ImportError, onnxruntime errors, corrupt file
             self._error = f"โหลด model เสียงไม่ได้: {exc}"
             raise TranscriberUnavailable(self._error) from exc
