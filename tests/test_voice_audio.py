@@ -10,7 +10,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "app"))
 
 from voice.recorder import PushToTalkRecorder, RecorderError  # noqa: E402
-from voice.transcriber import Transcriber, TranscriberUnavailable, find_model_files  # noqa: E402
+from voice.transcriber import Transcriber, TranscriberUnavailable, asr_threads, find_model_files  # noqa: E402
 
 BENCH_WAV = os.path.join(ROOT, "bench", "audio", "14.wav")   # "ค้นหาราคาทอง"
 
@@ -93,10 +93,42 @@ class TranscriberTest(unittest.TestCase):
     def test_real_model_on_recording(self):
         with wave.open(BENCH_WAV, "rb") as f:
             audio = np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768
+        import onnxruntime as ort
+        before = ort.SessionOptions
         t = Transcriber()
         t.warm_up().join()
         self.assertIsNone(t.error)
         self.assertIn("ราคา", t.transcribe(audio))
+        self.assertIs(ort.SessionOptions, before)   # class put back after loading
+        for session in (t._model.encoder_session, t._model.decoder_session):
+            options = session.get_session_options()
+            self.assertEqual(options.intra_op_num_threads, asr_threads())
+            self.assertEqual(options.get_session_config_entry("session.intra_op.allow_spinning"), "0")
+
+
+class AsrThreadsTest(unittest.TestCase):
+    def test_four_threads_at_most_half_the_cores(self):
+        self.assertEqual(asr_threads(20), 4)
+        self.assertEqual(asr_threads(8), 4)
+        self.assertEqual(asr_threads(4), 2)
+        self.assertEqual(asr_threads(2), 1)
+        self.assertEqual(asr_threads(1), 1)
+
+    def test_options_class_restored_when_loading_fails(self):
+        import onnxruntime as ort
+        from unittest import mock
+        original = ort.SessionOptions
+        seen = []
+
+        def broken(**kwargs):
+            seen.append(ort.SessionOptions().intra_op_num_threads)
+            raise RuntimeError("corrupt model")
+        with mock.patch("pythaiasr.typhoon.FastConformerRNNT", side_effect=broken):
+            t = Transcriber(files=("enc", "dec", "vocab"))
+            with self.assertRaises(TranscriberUnavailable):
+                t.transcribe(np.zeros(16000, np.float32))
+        self.assertEqual(seen, [asr_threads()])   # pythaiasr saw the tuned options
+        self.assertIs(ort.SessionOptions, original)
 
 
 if __name__ == "__main__":
